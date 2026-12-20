@@ -1,0 +1,872 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BellowsKV: One Latent Cache for Many Layers, Expanded on Demand (ICLR 2027)</title>
+<meta name="description" content="BellowsKV maps the hidden states of adjacent layers to one shared latent per token; each layer reads its own keys and values back through its own read-head. Training-free cross-layer KV-cache compression. ICLR 2027.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="BellowsKV: One Latent Cache for Many Layers, Expanded on Demand">
+<meta property="og:description" content="Training-free cross-layer KV-cache compression. ICLR 2027.">
+<meta property="og:image" content="https://bellowskv.github.io/assets/teaser.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232F63AE'/%3E%3Cpath d='M7 9h18M9 13h14M11 16h10M9 19h14M7 23h18' stroke='white' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+:root{
+  color-scheme: light;
+  --bg:#ffffff; --bg-alt:#f5f7fa; --line:#e3e7ee; --line-strong:#cdd3dc;
+  --ink:#1b1f26; --ink-2:#4f5764; --ink-3:#7c8592;
+  --accent:#2f63ae; --accent-2:#1f4c8f; --accent-soft:#e8eff9; --accent-mid:#8fb0dc;
+  --stream:#4f8a63; --stream-soft:#e3efe6;
+  --cache:#c0563f; --cache-soft:#f6e2dc;
+  --base-1:#8b929c; --base-2:#b4bac3;
+  --serif: "Charter","Iowan Old Style","Palatino Linotype",Georgia,serif;
+  --sans: -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,"Helvetica Neue",Arial,sans-serif;
+  --mono: ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:64px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16.5px/1.65 var(--sans);-webkit-font-smoothing:antialiased}
+a{color:var(--accent);text-decoration:none}
+a:hover{text-decoration:underline}
+.wrap{max-width:1040px;margin:0 auto;padding:0 24px}
+.narrow{max-width:760px}
+
+/* nav */
+nav{position:sticky;top:0;z-index:20;background:rgba(255,255,255,.88);backdrop-filter:saturate(1.4) blur(10px);-webkit-backdrop-filter:saturate(1.4) blur(10px);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;align-items:center;gap:28px;height:56px}
+nav .brand{font:600 17px/1 var(--serif);color:var(--ink);display:flex;align-items:center;gap:9px}
+nav .brand svg{flex:none}
+nav .links{display:flex;gap:22px;margin-left:auto;font-size:14.5px}
+nav .links a{color:var(--ink-2)}
+nav .links a:hover,nav .links a.on{color:var(--accent);text-decoration:none}
+@media (max-width:760px){nav .links{display:none}}
+
+/* hero */
+.hero{padding:64px 0 28px;text-align:center}
+.venue{display:inline-flex;align-items:center;gap:8px;font:600 13px/1 var(--sans);letter-spacing:.06em;text-transform:uppercase;color:var(--accent);background:var(--accent-soft);padding:8px 14px;border-radius:999px}
+h1{font:600 clamp(40px,6vw,64px)/1.05 var(--serif);letter-spacing:-.015em;margin:22px 0 10px}
+.subtitle{font:400 clamp(20px,2.6vw,27px)/1.3 var(--serif);color:var(--ink-2);margin:0 0 26px}
+.authors{font-size:18px;margin:0}
+.authors a{color:var(--ink)}
+.authors a:hover{color:var(--accent)}
+.affil{color:var(--ink-3);font-size:15px;margin:4px 0 26px}
+.btns{display:flex;flex-wrap:wrap;justify-content:center;gap:10px}
+.btn{display:inline-flex;align-items:center;gap:8px;font:500 15px/1 var(--sans);padding:11px 18px;border-radius:999px;background:var(--ink);color:#fff;border:1px solid var(--ink);cursor:pointer}
+.btn:hover{text-decoration:none;background:var(--accent);border-color:var(--accent)}
+.btn.ghost{background:#fff;color:var(--ink);border-color:var(--line-strong)}
+.btn.ghost:hover{border-color:var(--accent);color:var(--accent)}
+.btn svg{width:16px;height:16px}
+
+/* bellows animation */
+.stage-card{margin:40px auto 0;max-width:980px;background:linear-gradient(180deg,#fbfcfe,#f3f6fb);border:1px solid var(--line);border-radius:18px;padding:18px 18px 14px}
+.stage-card svg{display:block;width:100%;height:auto}
+.stage-bar{display:flex;align-items:center;gap:14px;padding:6px 6px 2px;flex-wrap:wrap}
+.stage-cap{flex:1;min-width:240px;text-align:left;font-size:15.5px;color:var(--ink-2);min-height:3.2em;display:block;padding-top:4px}
+.stage-cap b{color:var(--ink);font-weight:600;margin-right:6px}
+.dots{display:flex;gap:6px}
+.dots button{width:30px;height:30px;border-radius:50%;border:1px solid var(--line-strong);background:#fff;font:600 12px/1 var(--sans);color:var(--ink-2);cursor:pointer}
+.dots button.on{background:var(--accent);border-color:var(--accent);color:#fff}
+.play{border:1px solid var(--line-strong);background:#fff;border-radius:999px;height:30px;padding:0 12px;font:500 13px/1 var(--sans);color:var(--ink-2);cursor:pointer;display:inline-flex;align-items:center;gap:6px}
+#bel .cache{transition:transform .9s cubic-bezier(.6,.05,.3,1),opacity .7s ease}
+#bel .fade{transition:opacity .6s ease}
+#bel .tok{transition:fill .5s ease,opacity .5s ease}
+#bel .head rect{transition:fill .3s ease,stroke .3s ease}
+#bel .rd{transition:stroke-dashoffset .5s ease,opacity .3s ease}
+#bel text{font-family:var(--sans)}
+
+/* sections */
+section{padding:72px 0}
+section.alt{background:var(--bg-alt);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.kicker{font:600 12.5px/1 var(--sans);letter-spacing:.09em;text-transform:uppercase;color:var(--accent);margin:0 0 12px}
+h2{font:600 clamp(28px,3.4vw,36px)/1.2 var(--serif);letter-spacing:-.01em;margin:0 0 16px}
+h3{font:600 21px/1.3 var(--serif);margin:0 0 8px}
+p.lead{font-size:18.5px;color:var(--ink-2);margin:0 0 8px}
+.muted{color:var(--ink-3)}
+.small{font-size:14px}
+
+/* tl;dr */
+.tldr{max-width:820px;margin:44px auto 0;font-size:18.5px;line-height:1.7;color:var(--ink-2);text-align:left}
+.tldr strong{color:var(--ink)}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-top:38px}
+.tile{background:#fff;border:1px solid var(--line);border-radius:14px;padding:20px 18px 18px;text-align:left}
+.tile .num{font:600 36px/1 var(--serif);color:var(--ink);letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.tile .num small{font-size:20px;color:var(--ink-2);font-weight:500}
+.tile .what{font-size:14.5px;color:var(--ink-2);margin-top:10px;line-height:1.45}
+.tile .tag{display:inline-block;margin-top:12px;font:600 11.5px/1 var(--sans);letter-spacing:.05em;text-transform:uppercase;color:var(--accent);background:var(--accent-soft);padding:5px 8px;border-radius:6px}
+@media (max-width:860px){.tiles{grid-template-columns:repeat(2,1fr)}}
+
+/* figure / chart */
+.fig{background:#fff;border:1px solid var(--line);border-radius:16px;padding:20px 20px 14px;margin-top:26px}
+.fig img{width:100%;display:block}
+.caption{font-size:14px;color:var(--ink-3);margin:10px 2px 0;line-height:1.5}
+.chart{position:relative;width:100%}
+.chart svg{display:block;width:100%;overflow:visible}
+.chart text{font-family:var(--sans)}
+.tip{position:absolute;pointer-events:none;background:#fff;border:1px solid var(--line-strong);border-radius:10px;padding:8px 11px;font-size:13px;line-height:1.45;color:var(--ink);box-shadow:0 6px 22px rgba(20,30,50,.12);opacity:0;transition:opacity .12s;white-space:nowrap;z-index:5}
+.tip .t{font-weight:600;margin-bottom:2px}
+.tip .sw{display:inline-block;width:10px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
+.ctrl{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+.seg{display:inline-flex;border:1px solid var(--line-strong);border-radius:999px;padding:3px;background:#fff}
+.seg button{border:0;background:transparent;font:500 13.5px/1 var(--sans);color:var(--ink-2);padding:8px 14px;border-radius:999px;cursor:pointer}
+.seg button.on{background:var(--ink);color:#fff}
+.legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:13px;color:var(--ink-2);margin:2px 0 6px}
+.legend span{display:inline-flex;align-items:center;gap:7px}
+.legend i{display:inline-block;width:18px;height:0;border-top:2.5px solid}
+
+/* observations */
+.obs-grid{display:grid;grid-template-columns:1.05fr 1fr;gap:34px;align-items:center;margin-top:30px}
+@media (max-width:860px){.obs-grid{grid-template-columns:1fr}}
+.props{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:40px}
+.prop{border:1px solid var(--line);background:#fff;border-radius:14px;padding:16px 16px 14px;cursor:pointer;text-align:left;font:inherit;color:inherit;transition:border-color .2s,box-shadow .2s}
+.prop:hover{border-color:var(--accent-mid)}
+.prop.on{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.prop .n{font:600 12px/1 var(--sans);letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+.prop .h{font:600 19px/1.25 var(--serif);margin:8px 0 4px}
+.prop .d{font-size:14px;color:var(--ink-2);line-height:1.45}
+@media (max-width:760px){.props{grid-template-columns:1fr}}
+.prop-panel{display:none}
+.prop-panel.on{display:block}
+.readout{display:flex;gap:22px;flex-wrap:wrap;margin:8px 0 2px;font-size:14px;color:var(--ink-2)}
+.readout b{font:600 20px/1 var(--serif);color:var(--ink);margin-right:4px;font-variant-numeric:tabular-nums}
+blockquote{margin:30px 0 0;padding:18px 22px;border-left:3px solid var(--accent);background:var(--accent-soft);border-radius:0 12px 12px 0;font:italic 19px/1.5 var(--serif);color:var(--ink)}
+
+/* method steps */
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:30px}
+.step{background:#fff;border:1px solid var(--line);border-radius:16px;padding:20px}
+.step .k{display:inline-flex;align-items:center;justify-content:center;width:30px;height:30px;border-radius:50%;background:var(--accent);color:#fff;font:600 14px/1 var(--sans);margin-bottom:12px}
+.step p{margin:6px 0 0;font-size:15px;color:var(--ink-2);line-height:1.55}
+.step .pill{display:inline-block;margin-top:12px;font:500 12.5px/1 var(--sans);color:var(--ink-2);border:1px solid var(--line-strong);border-radius:999px;padding:6px 10px}
+@media (max-width:860px){.steps{grid-template-columns:1fr}}
+.ops{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px}
+.op{border-radius:16px;padding:20px;border:1px solid var(--line);background:#fff}
+.op h3{display:flex;align-items:center;gap:10px}
+.op h3 span{font:600 11.5px/1 var(--sans);letter-spacing:.06em;text-transform:uppercase;padding:5px 8px;border-radius:6px;background:var(--accent-soft);color:var(--accent)}
+.op p{margin:4px 0 0;color:var(--ink-2);font-size:15px}
+@media (max-width:760px){.ops{grid-template-columns:1fr}}
+
+/* tables */
+table{border-collapse:collapse;width:100%;font-size:14.5px;font-variant-numeric:tabular-nums}
+th,td{padding:9px 10px;text-align:right;border-bottom:1px solid var(--line)}
+th:first-child,td:first-child{text-align:left}
+th{font-weight:600;color:var(--ink-2);font-size:13px;border-bottom:1.5px solid var(--line-strong)}
+tr.ours td{font-weight:600;color:var(--ink);background:var(--accent-soft)}
+tr.grp td{background:var(--bg-alt);color:var(--ink-3);font-size:12.5px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;padding:6px 10px}
+.tablewrap{overflow-x:auto}
+
+/* flash */
+.flash-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:26px;align-items:start}
+@media (max-width:860px){.flash-grid{grid-template-columns:1fr}}
+.panel{background:#fff;border:1px solid var(--line);border-radius:16px;padding:20px}
+.panel h3{font-size:18px}
+.mem{margin-top:14px}
+.mem .row{display:grid;grid-template-columns:150px 1fr 70px;gap:12px;align-items:center;margin:10px 0;font-size:14px;color:var(--ink-2)}
+.mem .track{height:14px;border-radius:7px;background:var(--bg-alt);overflow:hidden}
+.mem .fill{height:100%;border-radius:7px;width:0;transition:width 1.3s cubic-bezier(.3,.7,.2,1)}
+.mem .v{text-align:right;color:var(--ink);font-variant-numeric:tabular-nums}
+.reqs{display:grid;gap:3px;margin-top:8px}
+.reqs i{display:block;aspect-ratio:1;border-radius:2px;background:var(--line);transition:background .25s}
+.reqs i.d{background:var(--base-1)}
+.reqs i.f{background:var(--accent)}
+.code{position:relative;background:#0f1724;color:#dbe4f3;border-radius:12px;padding:16px 18px;font:13px/1.6 var(--mono);overflow-x:auto;margin-top:12px}
+.code pre{margin:0;white-space:pre}
+.code .c{color:#7f91ad}
+.code .s{color:#9fd3a8}
+.copy{position:absolute;top:10px;right:10px;border:1px solid #2c3a52;background:#16213a;color:#c8d4e8;border-radius:8px;font:500 12px/1 var(--sans);padding:6px 9px;cursor:pointer}
+.copy:hover{background:#1f2d4b}
+.models{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-top:16px}
+.model{display:block;border:1px solid var(--line);border-radius:14px;padding:16px;background:#fff;color:var(--ink)}
+.model:hover{text-decoration:none;border-color:var(--accent)}
+.model .nm{font:600 15px/1.35 var(--sans);word-break:break-word}
+.model .meta{font-size:13.5px;color:var(--ink-2);margin-top:8px}
+.model .ret{font:600 24px/1 var(--serif);margin-top:12px}
+.model .ret small{font:400 13px var(--sans);color:var(--ink-3)}
+@media (max-width:860px){.models{grid-template-columns:1fr}}
+
+/* cite */
+.bib{position:relative;background:#fff;border:1px solid var(--line);border-radius:12px;padding:18px 20px;font:13.5px/1.6 var(--mono);overflow-x:auto;color:var(--ink)}
+.bib pre{margin:0}
+.bib .copy{background:#fff;border-color:var(--line-strong);color:var(--ink-2)}
+dialog{border:0;border-radius:16px;padding:0;max-width:640px;width:calc(100% - 32px);box-shadow:0 20px 60px rgba(10,20,40,.25)}
+dialog::backdrop{background:rgba(15,23,36,.45)}
+dialog .dh{display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--line)}
+dialog .dh b{font:600 18px var(--serif)}
+dialog .dh button{border:0;background:none;font-size:22px;color:var(--ink-3);cursor:pointer}
+dialog .bib{border:0;border-radius:0}
+footer{padding:38px 0 50px;color:var(--ink-3);font-size:14px;text-align:center}
+
+.grow{transform-box:fill-box;transform-origin:left center;animation:grow 1s cubic-bezier(.3,.7,.2,1) both}
+@keyframes grow{from{transform:scaleX(0)}}
+/* reveal */
+.rv{opacity:0;transform:translateY(14px);transition:opacity .7s ease,transform .7s ease}
+.rv.in{opacity:1;transform:none}
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  .rv{opacity:1;transform:none;transition:none}
+  #bel *{transition:none!important}
+  .mem .fill{transition:none}
+  .grow{animation:none}
+}
+</style>
+</head>
+<body>
+
+<nav>
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="BellowsKV home">
+      <svg width="22" height="22" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#2F63AE"/><path d="M7 9h18M9 13h14M11 16h10M9 19h14M7 23h18" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/></svg>
+      BellowsKV
+    </a>
+    <div class="links">
+      <a href="#observations">Observations</a>
+      <a href="#method">Method</a>
+      <a href="#results">Results</a>
+      <a href="#flash">BellowsKV-Flash</a>
+      <a href="#cite">Citation</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap">
+    <span class="venue">ICLR 2027</span>
+    <h1>BellowsKV</h1>
+    <p class="subtitle">One Latent Cache for Many Layers, Expanded on Demand</p>
+    <p class="authors"><a href="https://morriszj.github.io/">Jiamu Zhang</a> &nbsp;·&nbsp; Hanjie Chen</p>
+    <p class="affil">Rice University</p>
+    <div class="btns">
+      <a class="btn" href="https://arxiv.org/abs/2610.35023"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h6"/></svg>Paper</a>
+      <a class="btn" href="https://github.com/MorrisZJ/BellowsKV"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.53-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.68 0-1.26.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.82 1.19 3.08 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5z"/></svg>Code</a>
+      <a class="btn ghost" href="#models"><span aria-hidden="true">🤗</span>Models</a>
+      <button class="btn ghost" id="citeBtn" type="button"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M7 7h4v4H7zM7 11c0 3-1 5-3 6M15 7h4v4h-4zM15 11c0 3-1 5-3 6"/></svg>Cite</button>
+    </div>
+
+    <div class="stage-card" aria-label="Animation: how BellowsKV stores a block of layers">
+      <svg id="bel" viewBox="0 0 900 300" role="img" aria-labelledby="belTitle">
+        <title id="belTitle">Four layers stop storing four caches; their shared hidden-state stream is folded into one latent, stored coarsely, and each layer expands its own keys and values when it reads.</title>
+      </svg>
+      <div class="stage-bar">
+        <div class="dots" id="belDots"></div>
+        <div class="stage-cap" id="belCap"></div>
+        <button class="play" id="belPlay" type="button" aria-label="Pause animation">❚❚ Pause</button>
+      </div>
+    </div>
+
+    <div class="tldr rv">
+      <strong>TL;DR.</strong> Neighbouring layers' keys and values look nothing alike, yet the hidden states they are computed from
+      are nearly the same. BellowsKV stores <strong>one shared latent per token for a block of layers</strong>, built in closed form from
+      the model's own activations. Each layer expands its own keys and values from that latent only when it reads. No retraining,
+      and the model's weights are not changed.
+    </div>
+
+    <div class="tiles">
+      <div class="tile rv"><div class="num">99<small>%</small></div><div class="what">of full-cache accuracy at <b>3.6×</b> compression</div><span class="tag">BellowsKV-Quant</span></div>
+      <div class="tile rv"><div class="num">97–98<small>%</small></div><div class="what">at <b>13–14×</b>, where the strongest cross-layer baseline keeps at most 84% at 16×</div><span class="tag">BellowsKV-Quant</span></div>
+      <div class="tile rv"><div class="num">26–28<small>×</small></div><div class="what">compression with Quant and Evict combined, at 97.5–99.2% of dense</div><span class="tag">Quant × Evict</span></div>
+      <div class="tile rv"><div class="num">6.2<small>×</small></div><div class="what">decode throughput of dense in vLLM (Qwen3.5-9B, 128K context)</div><span class="tag">BellowsKV-Flash</span></div>
+    </div>
+    <p class="caption" style="text-align:center;margin-top:14px">Retention = LongBench score as a percentage of the same model with a full cache. Quant and Evict: Llama-3.1-8B, Mistral-7B and Qwen2.5-7B (Protocol B). Flash: see <a href="#flash">below</a>.</p>
+  </div>
+</header>
+
+<section class="alt" id="observations">
+  <div class="wrap">
+    <p class="kicker">Observations</p>
+    <h2>What should a block of layers store?</h2>
+    <p class="lead narrow">Every cache compression method decides what object to store and how finely to store it. Quantization, eviction and
+      channel truncation all keep the architecture's object, one private cache per layer, and thin it in place. We first ask
+      which object a block of layers should store.</p>
+
+    <div class="obs-grid">
+      <div class="rv">
+        <h3>A block shares the stream behind its caches, not the caches themselves</h3>
+        <p class="muted" style="margin:0 0 10px">Every layer projects the same residual stream through its own trained maps. Two projections of one
+          object need not resemble each other, so the caches of adjacent layers are almost unrelated, while the hidden
+          states they are computed from are nearly the same, more so deeper in the model.</p>
+        <p class="muted" style="margin:0">So a block should store one representation drawn from its shared stream, and each layer should recover its own keys and values
+          through its own read-head.</p>
+      </div>
+      <div class="fig rv" style="margin-top:0">
+        <div class="ctrl">
+          <div class="seg" id="simSeg" role="group" aria-label="Show series">
+            <button class="on" data-k="all">All</button><button data-k="hidden">Hidden states</button><button data-k="kv">Keys &amp; values</button>
+          </div>
+        </div>
+        <div class="legend" id="simLegend"></div>
+        <div class="chart" id="simChart"></div>
+        <p class="caption">Cosine similarity between adjacent layers, per token, averaged. Hover for values.</p>
+      </div>
+    </div>
+
+    <h3 style="margin-top:56px" class="rv">A shared aggregate is a consensus</h3>
+    <p class="muted narrow rv" style="margin:0">To serve <i>n</i> layers at once, a shared representation must mix their channels into common coordinates. That mixture
+      has three properties. Two of them make it cheap to store, and one sets the single rule we must not break.</p>
+
+    <div class="props" role="tablist">
+      <button class="prop on" data-p="amp" role="tab" aria-selected="true"><div class="n">Amplitude</div><div class="h">Tame</div><div class="d">The latent has no dominant outlier channels, so plain low-bit quantization works.</div></button>
+      <button class="prop" data-p="judg" role="tab" aria-selected="false"><div class="n">Judgment</div><div class="h">Reliable</div><div class="d">Adjacent layers rank token importance almost identically, so one eviction verdict can serve the block.</div></button>
+      <button class="prop" data-p="dim" role="tab" aria-selected="false"><div class="n">Dimension</div><div class="h">Irreducible</div><div class="d">Averaging removes variance, not rank. Cutting the latent's dimension deletes signal.</div></button>
+    </div>
+
+    <div class="fig">
+      <div class="prop-panel on" id="p-amp">
+        <div class="ctrl">
+          <div class="seg" id="chanSeg" role="group" aria-label="Basis">
+            <button class="on" data-k="raw">Raw key cache</button><button data-k="bellows">Shared latent</button><button data-k="hadamard">Hadamard-rotated cache</button>
+          </div>
+        </div>
+        <div class="readout"><span><b id="chanErr">0.156</b>INT4 relative error</span><span><b id="chanPeak">5.5×</b>largest channel range / median</span></div>
+        <div class="chart" id="chanChart"></div>
+        <p class="caption">Per-channel range divided by the median range, Llama-3.1-8B, one block of 4 layers. The raw cache has channel-aligned spikes that force
+          a coarse shared scale. The latent is already a mixture of channels, so it is as flat as a rotated cache, without the extra rotation at every read.
+          Channels below 100 are not drawn (the latent's first coordinates are energy-ordered); the INT4 error is over all channels.</p>
+      </div>
+      <div class="prop-panel" id="p-judg">
+        <div class="legend" id="rhoLegend"></div>
+        <div class="chart" id="rhoChart"></div>
+        <p class="caption">Spearman correlation between the token-importance rankings of adjacent layers. A verdict pooled over <i>n</i> layers' evidence can stand for all <i>n</i>, at 1/<i>n</i> of the cost.</p>
+      </div>
+      <div class="prop-panel" id="p-dim">
+        <div class="ctrl">
+          <div class="seg" id="rankSeg" role="group" aria-label="Model">
+            <button class="on" data-k="Llama-3.1-8B-Instruct">Llama-3.1-8B</button><button data-k="Mistral-7B-Instruct-v0.3">Mistral-7B</button><button data-k="Qwen2.5-7B-Instruct">Qwen2.5-7B</button>
+          </div>
+        </div>
+        <div class="chart" id="rankChart"></div>
+        <p class="caption">LongBench retention (Protocol B). xKV shares a basis across layers and reaches 16× by keeping a quarter of its rank. BellowsKV reaches a similar ratio by keeping the latent at full dimension and storing it in INT4.</p>
+      </div>
+    </div>
+
+    <blockquote class="rv">An aggregate, in short, is a consensus: tame in amplitude, reliable in judgment, irreducible in dimension.</blockquote>
+  </div>
+</section>
+
+<section id="method">
+  <div class="wrap">
+    <p class="kicker">Method</p>
+    <h2>Fold the block into one latent; unfold one layer at a time</h2>
+    <p class="lead narrow">A bellows folds a wide volume into a narrow one and unfolds it again on demand. BellowsKV does this to a block of
+      <i>n</i> layers: their caches are folded into one latent, and each layer unfolds its own keys and values only at the moment it reads.</p>
+
+    <div class="steps">
+      <div class="step rv"><span class="k">1</span><h3>Calibrate once</h3>
+        <p>Run the model over a small calibration set and fit, for each block, one down-projection shared by the block and one read-head per layer.
+          The fit is closed-form: one regression per block, solved from the model's own activation statistics.</p>
+        <span class="pill">offline · no gradients · folded into weights</span></div>
+      <div class="step rv"><span class="k">2</span><h3>Store one latent</h3>
+        <p>At inference, the block's stacked hidden states are projected to one key latent and one value latent per token, in place of
+          <i>n</i> layers' keys and values. A small per-sequence correction, fitted at prefill, refines what the fixed latent misses.</p>
+        <span class="pill">n caches → 1 latent</span></div>
+      <div class="step rv"><span class="k">3</span><h3>Expand on read</h3>
+        <p>When layer <i>i</i> attends, its read-head maps the shared latent back to that layer's keys and values.
+          Every layer reads from the same latent, each through its own head.</p>
+        <span class="pill">one read-head per layer</span></div>
+    </div>
+
+    <div class="ops">
+      <div class="op rv"><h3>BellowsKV-Quant <span>amplitude</span></h3>
+        <p>Stores the latent at low precision. Because the latent has no dominant outlier channels, plain uniform quantization is nearly
+          lossless, with no rotation needed.</p></div>
+      <div class="op rv"><h3>BellowsKV-Evict <span>judgment</span></h3>
+        <p>Makes one eviction decision per block and drops a token from the latent for all <i>n</i> layers at once, because the layers
+          already agree on which tokens matter.</p></div>
+    </div>
+
+    <div class="fig rv">
+      <img src="assets/teaser.png" alt="Three ways to compress across layers: (a) share one cache by retraining, (b) factorize the caches with a truncated shared basis, (c) BellowsKV shares the stream: one latent, one read-head per layer, full rank, training-free." loading="lazy">
+      <p class="caption">Cross-layer compression, three ways. (a) Retrofitted architectures share one cache, but retrain on billions of tokens.
+        (b) Training-free factorizations share a basis across the caches and must truncate its rank to compress.
+        (c) BellowsKV shares the stream: training-free, full rank, with the ratio set by the number of layers, the bit width and the tokens kept.</p>
+    </div>
+  </div>
+</section>
+
+<section class="alt" id="results">
+  <div class="wrap">
+    <p class="kicker">Results</p>
+    <h2>Flat where the others fall off</h2>
+    <p class="lead narrow">Every training-free cross-layer method over all of its operating points, in one harness, on the full LongBench sample.
+      At about 4× most latent methods work. Past 12×, only the full-rank latent holds.</p>
+
+    <div class="fig rv">
+      <div class="ctrl">
+        <div class="seg" id="parSeg" role="group" aria-label="Model">
+          <button class="on" data-k="Llama-3.1-8B-Instruct">Llama-3.1-8B</button><button data-k="Mistral-7B-Instruct-v0.3">Mistral-7B</button><button data-k="Qwen2.5-7B-Instruct">Qwen2.5-7B</button>
+        </div>
+      </div>
+      <div class="legend" id="parLegend"></div>
+      <div class="chart" id="parChart"></div>
+      <p class="caption">LongBench Protocol B at 32K (retention, % of dense) against measured KV-cache compression. The star is BellowsKV-Quant combined with
+        BellowsKV-Evict keeping half the tokens. Hover a point for its value.</p>
+    </div>
+
+    <div class="fig rv">
+      <h3 style="font-size:18px">One verdict per block beats per-layer eviction at equal bytes</h3>
+      <div class="tablewrap"><table>
+        <thead><tr><th>Budget</th><th style="text-align:left">Route</th><th>Keep</th><th>Compression</th><th>Llama</th><th>Mistral</th><th>Qwen</th></tr></thead>
+        <tbody>
+          <tr class="ours"><td>~8×</td><td style="text-align:left">BellowsKV-Evict</td><td>1/2</td><td>7.7–7.8×</td><td>97.6</td><td>97.9</td><td>99.2</td></tr>
+          <tr><td>~8×</td><td style="text-align:left">Per-layer eviction</td><td>1/8</td><td>8.0×</td><td>94.7</td><td>94.9</td><td>98.3</td></tr>
+          <tr class="ours"><td>~16×</td><td style="text-align:left">BellowsKV-Evict</td><td>1/4</td><td>15.2–15.4×</td><td>96.1</td><td>96.4</td><td>97.9</td></tr>
+          <tr><td>~16×</td><td style="text-align:left">Per-layer eviction</td><td>1/16</td><td>16.0×</td><td>89.5</td><td>90.7</td><td>92.6</td></tr>
+          <tr class="ours"><td>~30×</td><td style="text-align:left">BellowsKV-Quant × Evict</td><td>1/2</td><td>26.3–27.7×</td><td>97.5</td><td>97.9</td><td>99.2</td></tr>
+          <tr><td>~30×</td><td style="text-align:left">BellowsKV-Evict</td><td>1/8</td><td>29.6–30.0×</td><td>92.5</td><td>93.8</td><td>95.0</td></tr>
+          <tr><td>~30×</td><td style="text-align:left">xKV + INT4 + pooled SnapKV</td><td>1/2</td><td>30.1×</td><td>96.1</td><td>98.4</td><td>23.8</td></tr>
+        </tbody>
+      </table></div>
+      <p class="caption">LongBench Protocol B retention (%). Every route runs the same verdict; the per-layer control runs it on each layer's own fp16 cache.</p>
+    </div>
+  </div>
+</section>
+
+<section id="flash">
+  <div class="wrap">
+    <p class="kicker">BellowsKV-Flash</p>
+    <h2>Smaller and faster on kernels that already exist</h2>
+    <p class="lead narrow">BellowsKV-Flash is the configuration built for decode speed. Each pair of layers shares one record per token, in the
+      layout FlashMLA reads natively. At decode, attention reads the fp8 record plus a small exact window and merges the two in one softmax.
+      Nothing is reconstructed.</p>
+
+    <div class="flash-grid">
+      <div class="panel rv" id="memPanel">
+        <h3>KV cache per token, Llama-3.1-8B</h3>
+        <div class="mem">
+          <div class="row"><span>Dense (bf16)</span><div class="track"><div class="fill" style="background:var(--base-1)" data-w="100"></div></div><span class="v">128 KiB</span></div>
+          <div class="row"><span><b style="color:var(--ink)">BellowsKV-Flash</b></span><div class="track"><div class="fill" style="background:var(--accent)" data-w="7.5"></div></div><span class="v">9.6 KiB</span></div>
+        </div>
+        <p class="caption">At 32K tokens: 13.4× smaller. The release is a small delta on the unchanged base model (1.5 GB of record maps).</p>
+        <h3 style="margin-top:22px">Requests of 32K tokens the cache holds, Qwen3.5-9B</h3>
+        <div class="readout"><span><b id="reqD">58</b>dense</span><span><b id="reqF" style="color:var(--accent)">442</b>BellowsKV-Flash</span></div>
+        <div class="reqs" id="reqs" aria-label="58 dense requests versus 442 BellowsKV-Flash requests"></div>
+        <p class="caption">vLLM 0.29, one H100 NVL, gpu_memory_utilization 0.9. One square = one request.</p>
+      </div>
+      <div class="panel rv">
+        <h3>Decode throughput vs dense</h3>
+        <div class="chart" id="spdChart"></div>
+        <p class="caption">One H100 NVL, CUDA graphs. Each at the largest batch its cache fits. Llama-3.1-8B in the BellowsKV-Flash engine; Qwen3.5-9B in vLLM against stock vLLM.
+          At batch 1, a decode step is about as fast as dense (1.01× Llama, 0.96× Qwen at 32K).</p>
+        <h3 style="margin-top:18px">LongBench at 32K</h3>
+        <div class="tablewrap"><table>
+          <thead><tr><th>Model</th><th>KV compression</th><th>Retention (%)</th></tr></thead>
+          <tbody>
+            <tr><td>Llama-3.1-8B · Flash-Lite</td><td>13.4×</td><td>93.5</td></tr>
+            <tr class="ours"><td>Llama-3.1-8B · Flash-Turbo</td><td>13.4×</td><td>95.3</td></tr>
+            <tr class="ours"><td>Qwen3.5-9B · Flash-Lite</td><td>13.5×</td><td>99.0</td></tr>
+          </tbody>
+        </table></div>
+        <p class="caption">Qwen3.5-9B accuracy is from the reference decode in 🤗 Transformers; its compression counts the 8 full-attention layers.</p>
+      </div>
+    </div>
+
+    <h3 style="margin-top:44px" id="models">Released models</h3>
+    <div class="models">
+      <a class="model rv" href="https://huggingface.co/morriszjm/Llama-3.1-8B-Instruct-BellowsKV-Flash-Lite"><div class="nm">Llama-3.1-8B-Instruct-BellowsKV-Flash-Lite</div><div class="meta">Closed-form init + block-wise distillation · 1.8 H100 GPU hours</div><div class="ret">93.5% <small>LongBench retention</small></div></a>
+      <a class="model rv" href="https://huggingface.co/morriszjm/Llama-3.1-8B-Instruct-BellowsKV-Flash-Turbo"><div class="nm">Llama-3.1-8B-Instruct-BellowsKV-Flash-Turbo</div><div class="meta">Lite + on-policy distillation · 1.2 more GPU hours</div><div class="ret">95.3% <small>LongBench retention</small></div></a>
+      <a class="model rv" href="https://huggingface.co/morriszjm/Qwen3.5-9B-BellowsKV-Flash-Lite"><div class="nm">Qwen3.5-9B-BellowsKV-Flash-Lite</div><div class="meta">Closed-form init + block-wise distillation · 0.3 H100 GPU hours · vLLM</div><div class="ret">99.0% <small>LongBench retention</small></div></a>
+    </div>
+
+    <div class="code rv"><button class="copy" data-copy="serve">Copy</button><pre id="serve"><span class="c"># pip install -e . &amp;&amp; pip install vllm==0.29.0   (Hopper GPU)</span>
+vllm serve meta-llama/Llama-3.1-8B-Instruct --max-model-len 32768 \
+    --no-enable-prefix-caching --no-enable-chunked-prefill --max-num-batched-tokens 32768 \
+    --hf-overrides <span class="s">'{"architectures": ["BellowsKVFlashLlamaForCausalLM"],
+                     "bellowskv_flash": "morriszjm/Llama-3.1-8B-Instruct-BellowsKV-Flash-Turbo"}'</span></pre></div>
+    <p class="caption">Qwen3.5-9B, the 🤗 Transformers path and the training-free BellowsKV-A are documented in the <a href="https://github.com/MorrisZJ/BellowsKV">repository</a>.</p>
+  </div>
+</section>
+
+<section class="alt" id="cite">
+  <div class="wrap">
+    <p class="kicker">Citation</p>
+    <h2>BibTeX</h2>
+    <div class="bib"><button class="copy" data-copy="bibtex">Copy</button><pre id="bibtex">@article{zhang2026bellowskv,
+  title   = {BellowsKV: One Latent for Many Layers, Expanded on Demand},
+  author  = {Zhang, Jiamu and Chen, Hanjie},
+  journal = {arXiv preprint arXiv:2610.35023},
+  year    = {2026},
+  url     = {https://arxiv.org/abs/2610.35023}
+}</pre></div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">BellowsKV · ICLR 2027 · <a href="https://arxiv.org/abs/2610.35023">arXiv</a> · <a href="https://github.com/MorrisZJ/BellowsKV">GitHub</a></div>
+</footer>
+
+<dialog id="citeDlg">
+  <div class="dh"><b>Cite BellowsKV</b><button type="button" aria-label="Close" id="citeClose">×</button></div>
+  <div class="bib"><button class="copy" data-copy="bibtex2">Copy</button><pre id="bibtex2"></pre></div>
+</dialog>
+
+<script id="data" type="application/json">{"models":{"llama":"NousResearch/Meta-Llama-3.1-8B-Instruct","qwen":"Qwen/Qwen2.5-7B-Instruct"},"sim":{"llama":{"hidden":[0.2735,0.6545,0.7322,0.8278,0.8208,0.7989,0.8293,0.8329,0.8525,0.8628,0.8788,0.8771,0.8575,0.8823,0.8813,0.89,0.9023,0.915,0.9352,0.9476,0.954,0.9521,0.9595,0.9667,0.9688,0.9683,0.9656,0.959,0.9506,0.939,0.8745],"K":[0.0174,-0.0476,0.0133,0.0345,-0.0168,0.0319,-0.0261,0.0184,-0.0079,0.0091,-0.0057,0.0417,-0.0014,0.0195,0.0253,-0.0068,0.0018,-0.0183,0.008,-0.0013,-0.0086,-0.0239,-0.0103,-0.0378,0.0006,-0.0064,-0.0003,0.0196,0.0065,0.0624,0.0131],"V":[-0.0034,-0.0049,-0.0024,-0.0028,0.0036,-0.0005,0.0037,-0.0002,-0.0024,0.0052,-0.0023,-0.0024,-0.0037,0.0023,-0.003,0.003,-0.0059,0.0058,-0.0047,-0.0013,-0.009,0.0033,0.0037,0.0011,0.0009,-0.0042,-0.0056,0.0069,0.0062,-0.0018,0.0086]},"qwen":{"hidden":[0.0771,0.5475,0.8096,0.7055,0.7299,0.8465,0.8377,0.8261,0.8091,0.8399,0.8642,0.863,0.8538,0.8339,0.8585,0.8412,0.9059,0.886,0.8619,0.8929,0.898,0.9012,0.8982,0.9244,0.9325,0.9463,0.8901]}},"rho":{"llama":[0.6693,0.687,0.7077,0.7607,0.8338,0.8191,0.7981,0.8382,0.8869,0.864,0.8587,0.8143,0.6918,0.9429,0.8685,0.8605,0.857,0.8133,0.8324,0.8822,0.8544,0.8372,0.8748,0.8409,0.8136,0.8266,0.8717,0.7737,0.7395,0.7999,0.7725],"qwen":[0.5173,0.7328,0.7042,0.5362,0.6944,0.7387,0.7435,0.6949,0.7356,0.7472,0.7982,0.7982,0.873,0.761,0.8297,0.7569,0.8673,0.8236,0.813,0.8041,0.8408,0.8314,0.8254,0.6819,0.7161,0.7859,0.8537]},"chan":{"raw":[1.1944,0.8663,0.8214,1.1413,1.0817,1.0887,1.2107,1.6462,1.5703,1.9183,1.4874,1.2364,1.9568,2.4495,1.9066,1.958,2.1459,1.7455,1.561,1.3567,1.1921,2.2697,2.063,1.9556,1.3112,3.9673,1.5026,2.6783,1.0426,1.2107,0.7215,0.6632,1.0035,1.0508,0.7093,0.8079,1.0047,0.8447,1.3672,1.0712,0.9626,0.9556,0.6492,1.3812,0.7933,1.8202,1.4151,1.6369,0.8004,0.5012,1.0169,1.2423,2.1693,0.9154,0.9574,1.2481,0.7081,0.7081,0.7823,1.1027,0.9796,0.6439,2.1062,0.6217,1.0444,0.8558,0.6124,1.0432,0.9504,1.1675,0.8716,0.8149,1.1693,0.8774,1.2142,1.2248,0.7968,0.9994,0.7356,1.0333,1.5365,1.3555,1.049,1.3672,1.056,0.9282,1.1967,1.8797,1.9031,1.0595,0.7426,1.8739,1.0187,0.7665,0.8698,0.7811,0.9393,0.7986,1.5073,0.8663,0.5919,1.007,0.8459,0.7011,0.9013,1.0782,1.2796,0.9008,0.9854,0.526,0.9113,0.7361,0.836,1.5622,0.9247,1.1232,0.5963,0.8797,1.1162,0.9626,0.864,0.7052,2.4238,1.0298,1.1296,0.8266,0.5753,0.8126,1.0846,1.2212,1.2983,1.1395,0.7513,1.0911,4.7099,0.826,1.6988,1.4361,0.8418,0.9399,0.8675,0.8757,1.0969,0.8471,3.0146,1.1086,1.0006,1.4197,1.6381,1.3917,1.0636,1.4186,2.1821,1.1144,0.9912,1.1681,0.7239,0.979,1.0572,0.6994,1.5178,0.6591,1.087,0.7671,1.7607,1.014,0.7589,1.4676,0.7893,1.4302,1.2341,1.2878,1.1629,1.1594,0.7951,0.704,1.0379,0.8727,0.4688,0.8295,1.0006,0.913,1.2236,1.0035,1.4583,0.9492,0.906,0.6071,1.2715,0.9451,2.606,1.1734,0.8284,0.9743,1.3543,0.77,1.5773,1.1909,1.6684,1.6369,1.143,1.1886,1.9171,1.3333,1.6264,1.4256,1.9019,2.0677,1.4349,2.0666,1.7023,1.4781,1.8716,1.4769,1.7992,1.1214,1.4081,2.0023,2.3409,1.2586,1.4209,1.1687,0.871,0.7081,1.0905,0.7852,0.7332,0.7315,1.3508,0.9959,0.8663,0.7075,0.8943,0.7367,0.9405,1.0887,1.6929,1.0006,1.3672,0.8091,0.6772,1.1179,2.1354,0.8033,1.4279,1.5248,0.927,1.4594,0.7309,1.1535,0.9924,2.0876,0.8074,1.1459,1.2142,0.7758,1.4011,1.0035,1.2901,3.8015,1.0782,1.2761,1.5096,3.2177,2.2639,1.1967,1.5949,2.035,1.7245,1.8167,1.7046,1.8517,1.2096,1.5353,1.526,3.2388,3.0099,1.8704,1.7805,1.742,1.9264,1.8529,1.9159,1.2586,0.9854,1.042,0.6579,0.8056,1.3368,0.9568,0.735,0.9381,0.7145,0.5922,0.4524,0.6783,0.7396,0.9072,0.5703,0.5715,1.7466,0.735,1.735,0.7647,1.8389,0.5336,0.5137,0.9737,0.6205,0.742,0.5841,0.6351,0.6661,0.7752,1.4057,0.7706,1.2037,0.5919,0.6789,0.6503,2.1833,0.9387,0.7548,1.1623,1.4653,0.958,1.31,0.9054,0.711,1.0619,0.69,1.7642,0.8044,0.718,0.7414,1.0012,1.1284,0.8634,1.0607,0.9154,1.0782,0.711,1.5528,0.7963,1.1407,0.9755,0.9615,0.6708,0.8155,1.2528,0.777,0.8535,1.1168,0.8085,1.0911,0.6871,1.5703,1.1967,0.6999,1.6357,1.2831,1.3485,1.3275,1.5528,0.4997,0.655,0.6229,0.6147,0.6217,1.7875,1.5844,0.9504,1.0397,0.7858,2.1483,0.8377,0.84,0.8552,0.7712,2.0234,1.1991,1.2271,0.4694,0.9486,0.6089,0.676,0.5765,1.0712,0.7134,0.6305,5.4968,0.613,1.3322,1.4653,1.3579,1.0572,0.8395,0.6795,1.3719,0.61,0.6976,1.049,0.6643,0.9247,1.1611,0.7023,0.6725,0.7595,1.5575,1.2796,1.5563,1.1039,0.4016,0.742,0.7869,0.7828,0.411,0.561,0.495,0.3348,0.425,0.5581,0.7385,0.9107,0.5012,0.8348,0.7665,1.0677,1.0514,0.5406,0.6824,0.6311,1.1366,0.7466,1.7992,0.5575,0.4828,1.021,0.7904,0.6573,0.7583,0.6071,0.6789,0.9031,0.582,0.6667,2.2615,0.5855,0.6702,0.8225,0.7764,1.3368,0.6567,0.5887,0.805,1.1535,1.1156,1.1243,1.3275,1.1092,1.3602,1.3006,1.491,1.7443,1.3812,1.1016,3.0496,1.3614,1.5482,1.2177,0.7817,2.5009,1.0169,1.5143,1.6124,2.3327,1.1074,0.5569,0.4866,0.7939,0.6007,1.1652,0.5636,0.8932,0.9807,1.0969,0.8967,0.5306,0.906,0.5508,0.955,0.958,0.7472,1.3088,0.9089,0.7823,0.5201,0.7747,0.5178,0.9556,1.1617,0.5038,1.2376,1.2049,0.6316,2.0584,0.6229,0.7542,0.7525,0.7776,0.948,0.7256,0.9743,0.5695,0.9714,0.979,3.554,0.7647,0.9019,0.7052,1.0216,1.1512,1.0053,1.3765,0.8214,1.0671,1.1127,1.2458,1.4442,1.2154,1.4221,1.3065,2.1424,1.2925,2.1261,1.944,1.2399,1.6579,1.3929,1.4921,0.9936,1.1057,0.8599,0.7735,1.136,1.1214,0.6649,0.6258,1.2633,0.6982,0.6585,1.4232,0.8144,0.676,1.4945,0.7256,1.6591,0.8103,0.784,0.7122,0.9901,0.7373,1.6684,0.7945,0.5508,1.0444,0.359,0.714,0.6241,1.0782,0.9142,0.7087,1.0841,2.0922,0.9825,0.8634,1.2271,2.3678,1.3263,1.1745,1.056,1.1086,1.5925,1.2703,1.6696,1.3462,1.4267,1.4244,2.2242,1.8657,1.8786,1.5283,3.491,1.3287,1.5505,2.2393,2.0467,1.819,1.7642,1.9078,2.4939,2.3024,1.2878,2.662,0.5079,1.0181,0.4577,0.7023,0.411,0.6194,1.526,1.1325,0.5616,1.3975,0.9533,0.9784,0.5371,1.5213,0.784,0.6702,0.5333,0.9148,0.8587,1.6462,0.7566,1.0911,0.383,0.6305,1.9229,0.8739,0.7215,1.5283,0.9457,1.0595,0.9078,0.7922,0.8657,0.5797,0.9661,1.3076,0.8628,0.7957,1.2189,1.1109,0.9375,1.3228,1.2703,1.4898,1.359,1.3859,2.0035,1.8307,2.16,1.9942,1.5447,1.784,3.0239,1.4968,1.7198,1.5937,1.596,1.8704,2.3339,1.6953,1.6322,1.4583,1.8342,1.6007,0.7157,0.9621,0.5096,1.2212,0.8757,0.944,0.6474,0.6661,0.4819,0.8955,0.6848,0.6994,1.0613,1.0018,1.0607,0.7064,0.5896,1.3614,1.1168,1.2411,1.1249,1.3754,0.6007,0.8354,0.9901,1.0029,1.2107,0.941,0.8097,1.9288,0.9445,1.0741,2.0876,0.9294,1.2469,1.2259,1.2177,1.0204,1.1384,1.1763,1.5155,0.8231,1.3999,1.5925,1.4618,1.3917,1.4361,1.4769,1.8973,2.6316,2.4121,1.9124,2.7507,1.7723,2.2592,2.3514,1.7828,1.8634,1.8914,2.2499,1.6684,2.1961,1.4454,1.7992,1.345,0.711,0.5969,0.6246,0.8914,0.4892,0.8541,0.69,1.0152,1.2166,0.6813,0.836,0.549,1.035,1.0998,1.1302,1.1687,1.094,0.704,0.9113,0.8628,0.8786,2.2977,1.0204,0.6614,1.0578,0.6906,0.8587,1.1886,0.5546,1.1424,1.0531,0.7647,1.063,1.0461,1.3275,0.9422,3.6194,1.1891,1.5026,1.6871,1.1197,1.4127,1.2037,1.3543,1.2691,1.2855,1.38,1.5797,2.5686,1.7116,2.2569,1.3812,1.6147,1.756,2.4822,3.7525,2.1658,1.8774,2.4145,3.3672,1.5458,2.4542,1.8774,0.7466,1.1611,0.4011,1.3135,0.8155,1.4139,0.8809,1.2551,0.6357,1.4921,0.5467,0.7665,1.7536,0.5248,1.4828,0.5207,0.7507,1.61,1.0018,0.8272,0.5257,1.2306,0.6667,0.871,0.8768,0.9194,0.568,0.589,0.5403,0.6346,0.8576,0.5899,0.6953,0.4542,0.6702,0.6124,0.8453,0.5058,0.857,3.1851,0.8908,0.9259,0.5814,0.5733,1.4302,1.1424,0.7992,0.9977,0.8932,1.2236,0.6818,0.7776,0.948,0.559,0.502,1.0893,0.7863,0.8295,1.2119,0.718,0.7245,0.9766,0.7215,0.7968,1.5727,1.3695,1.1203,0.4787,0.6678,0.5692,0.8786,0.6182,1.0566,0.4656,0.6597,0.3786,0.5838,0.6381,0.5989,1.2528,0.8955,0.4904,0.7945,0.6976,1.8272,0.561,1.296,0.5952,0.5181,0.7029,0.5899,0.7058,1.6322,0.6824,0.6924,1.0467,0.5184,0.6159,2.3678,0.6579,0.9358,0.6328,0.9241,0.38,0.7688,0.6673,0.7647,0.6246,0.8978,4.3129,0.4548,0.9556,0.7659,0.6153,0.6042,0.6848,0.7992,0.9329,1.0876,0.843,0.9445,1.2866,0.9288,0.6433,0.9299,0.9194,0.8009,0.8307],"bellows":[1.6358,1.394,1.0866,1.5035,1.2985,1.4567,1.3731,0.8284,1.1672,1.2498,1.0886,1.3612,1.1224,1.002,1.0816,1.1721,0.9881,1.2826,1.4915,1.1194,1.4299,1.2318,1.3144,1.0199,1.0124,1.0318,1.0189,1.4846,1.4796,0.9423,1.2806,1.1393,0.9826,1.2716,1.3055,0.9821,1.2557,0.8373,1.0388,1.0756,1.1811,1.402,1.3831,0.9945,1.197,1.192,1.3403,0.9617,1.206,1.6905,0.8925,0.992,1.1144,1.6498,1.4119,1.5284,1.1423,1.1652,0.6786,1.0657,1.4259,1.6428,0.9433,0.8209,1.0637,1.19,1.0597,1.2597,1.598,0.9065,1.4229,0.7751,1.3682,1.2856,1.1642,1.0289,1.0005,1.0687,1.2985,1.7363,0.893,1.2348,1.2527,1.1701,1.0119,0.9826,1.1104,1.0746,1.195,1.4368,1.595,1.1373,1.2328,1.5761,1.5104,1.1602,1.0358,0.9786,0.9542,0.9154,1.4279,1.397,1.8557,1.0368,1.0129,1.3791,1.0229,0.8915,1.4587,0.8284,1.2955,1.1413,1.1184,0.9896,1.3721,0.9701,1.4328,0.891,1.0547,1.0174,1.5065,1.5204,1.5781,1.2607,1.1204,1.0647,1.1065,0.8244,1.3015,1.1085,1.2149,1.0597,1.9473,0.7597,1.5294,1.405,1.0219,1.3672,1.1721,1.1274,1.1095,1.2159,1.2677,1.2229,1.205,1.2338,1.2796,1.0557,1.4796,0.8468,1.0438,1.4189,1.0209,1.0318,1.0289,1.1443,1.7413,1.0945,0.7746,1.0368,1.1353,1.804,0.8876,1.0114,1.1284,1.0975,1.4109,1.0856,1.9393,1.3055,0.8119,1.3881,1.8587,1.2328,1.0189,1.3373,1.1682,1.1642,0.8547,1.0149,1.8219,1.3891,0.9582,1.1075,1.3254,1.1831,1.005,1.1393,1.3761,1.6189,1.201,1.4965,0.9771,1.3463,1.403,1.4279,1.9095,1.3652,0.895,1.2716,0.999,1.0706,1.2886,1.196,0.9184,1.2746,0.9358,0.9065,1.0075,0.9682,1.3861,1.1333,0.8771,0.9806,1.1463,1.3154,0.9174,1.1731,1.2418,1.1502,1.7194,0.9831,1.1234,0.9587,1.1861,1.0746,1.1025,1.6448,0.8219,1.6169,1.3761,1.0886,1.195,0.7716,1.2985,0.8149,1.2766,0.9682,1.3861,1.4259,0.8493,0.8632,1.203,0.9189,1.4607,1.0239,1.5861,0.9313,0.8771,1.0617,1.1453,1.0025,0.8522,0.9174,1.0736,1.1154,1.1552,1.195,1.192,0.9408,1.1701,1.2129,0.8368,1.2507,1.4308,0.9199,1.1741,1.1821,0.9085,1.0856,0.9055,1.5184,0.9169,1.0955,1.3284,1.1861,0.9403,0.9876,1.4846,0.7065,0.9846,1.5383,1.3413,0.9055,0.7796,1.1542,1.1582,0.9562,1.3632,1.1731,0.7577,1.0597,1.0055,1.2706,1.2488,1.0328,0.89,0.9433,0.8537,0.8219,1.1582,1.1642,0.9771,0.81,0.8035,0.8612,1.6527,0.8612,1.1055,1.2189,0.9234,1.1891,1.2279,1.006,1.196,0.9139,1.2657,1.1274,0.9682,1.0537,1.4955,0.7667,1.1851,1.2139,1.0866,1.4856,1.0866,1.2706,1.2438,0.8955,1.0736,0.8443,1.0577,0.7453,0.7602,0.694,1.1672,0.9045,1.1781,1.2697,1.2796,0.9711,1.1751,0.7174,0.9403,0.7154,0.9776,1.2985,0.9005,0.9308,0.9557,0.794,1.2716,0.9109,1.2139,1.4697,1.2398,1.1662,1.0896,0.8572,1.5164,0.7522,0.9731,0.8109,0.8428,0.9358,1.2766,0.7846,1.003,0.9338,0.7577,1.009,0.899,0.9612,1.0597,1.2109,0.7567,0.8771,1.2567,0.6284,0.7493,1.4567,0.8687,0.6881,1.4378,0.9015,1.0716,1.1572,1.1085,1.2438,1.0995,1.201,0.7647,0.9358,0.9274,0.8806,0.89,1.0239,0.8269,1.1672,0.8632,0.7866,1.0637,1.1761,0.8866,1.3323,1.2945,0.8622,0.8423,1.1383,1.6537,0.7408,0.9935,0.9602,0.8886,1.0876,1.1453,1.0756,1.2517,1.0025,0.8592,0.8144,0.8299,0.9224,1.0935,0.8199,0.9254,0.8254,1.0408,0.8214,1.1015,0.8915,0.798,1.1234,0.8498,1.1035,1.0488,1.0617,0.6443,0.8871,0.7692,0.8587,1.1791,1.1512,0.9129,0.9075,1.3532,0.7891,1.0756,0.7149,1.0448,0.9129,0.9801,0.7418,0.99,1.0229,1.0806,1.1065,0.7144,1.0677,0.8348,0.8851,1.3741,1.4567,0.8373,1.002,1.1751,1.1751,0.8498,0.8826,1.3085,1.1274,1.0955,0.907,0.801,1.006,0.8403,1.0308,0.8035,0.7821,1.0876,1.2746,0.8851,0.6697,0.6114,0.9343,0.5821,0.8124,1.3662,0.808,0.9687,0.8706,1.2517,0.9224,0.79,1.3104,0.898,0.7274,0.8627,0.8861,1.1353,0.7657,0.9159,1.1085,0.8955,0.8254,1.0507,0.7383,0.8433,0.8627,0.9577,1.1184,0.7199,0.8149,1.0726,0.8816,0.71,0.7667,1.004,0.9433,0.807,0.8507,0.8507,0.9816,0.6622,1.193,1.1234,0.6886,0.6701,0.9642,1.2199,0.9527,1.0259,0.8741,0.7005,0.6925,1.7144,1.1453,1.1294,1.1652,0.7612,1.3403,0.8816,0.9567,0.7791,0.8502,0.8622,0.7692,0.7025,0.7886,0.9791,0.7925,0.8642,1.0866,0.6119,1.0005,0.703,0.904,0.9393,0.7493,1.0866,1.2149,0.8537,0.8493,1.1622,1.1403,0.9438,0.8184,0.9896,0.995,0.8826,0.7164,0.7557,0.8736,0.895,0.9507,1.2507,0.6687,1.0055,0.9995,0.8831,0.9512,0.6791,0.7269,1.0124,0.9358,1.0229,0.9721,0.8438,1.1682,0.7398,0.7781,0.6791,1.0468,0.79,0.7537,0.999,1.3284,1.0955,1.204,0.7776,0.8786,0.7796,1.6915,0.9891,0.8169,0.6925,0.9756,0.6657,1.0856,1.3134,1.0129,0.7313,0.6493,0.6035,0.8697,0.7368,0.9149,0.9269,0.9119,0.8721,0.607,0.9154,1.2925,0.591,0.7358,0.7199,0.6259,0.8154,0.7318,1.0184,0.9109,1.0766,0.9294,0.6706,0.7458,1.1761,0.7179,1.0308,1.1741,0.6771,1.1423,0.6851,0.9055,0.6433,0.6647,0.9274,1.1035,0.5816,0.8428,0.7418,1.4557,0.7423,0.9632,1.3781,0.906,1.2,0.7572,1.1552,0.6841,0.7856,1.1532,0.8761,1.0144,0.8403,0.805,1.0567,0.9488,0.8209,1.2816,0.9507,1.1333,0.9104,0.7328,0.891,0.8209,0.7483,0.99,1.3841,1.4109,0.8124,0.8154,1.0114,1.1741,1.2279,1.0796,0.8279,0.9269,0.7383,1.0289,0.8343,0.8955,0.7711,0.994,0.8214,1.1632,0.9294,0.9512,0.8682,0.7085,0.6378,0.8214,1.3303,1.1711,0.602,0.6925,1.2308,1.0448,0.6881,0.6891,1.2577,0.8706,0.7741,0.5557,1.0945,1.2836,0.7373,0.7488,0.9144,0.9632,0.9284,0.8095,0.892,0.692,0.7816,0.8129,0.8328,1.4945,0.9095,0.6856,0.7542,0.7801,0.7771,0.8846,0.6652,0.6652,0.91,0.7498,0.8055,0.8393,0.8199,1.0239,0.7726,1.3383,0.9692,0.8567,0.6731,1.1134,0.7229,1.0826,0.9915,0.9965,0.7965,0.6975,0.9915,0.8811,0.7826,0.7716,0.9169,0.8622,1.1662,0.9632,1.2478,1.0507,1.1085,0.692,0.9453,0.8771,0.8085,0.7199,0.9637,0.9343,0.7433,1.0876,0.8209,0.904,0.8627,0.8816,0.9662,0.9537,1.0199,0.8801,0.8617,0.6667,0.8791,0.8965,0.6831,1.392,0.8393,1.3443,0.903,0.6667,0.8647,0.6488,0.9149,0.8139,0.7279,0.7542,0.7229,1.0667,0.7756,0.9413,1.191,1.1443,0.5791,0.5087,0.7144,0.8527,0.8816,0.9542,1.0209,0.9075,0.9299,0.6582,0.6806,0.6955,0.9209,0.9662,0.7607,0.6881,0.7438,0.8323,0.8104,1.0866,0.8274,0.7433,0.6299,0.994,0.7438,0.8697,0.9567,0.8642,0.6955,1.1114,0.8816,0.804,0.8129,0.9179,0.6925,0.9005,0.7587,0.8338,0.8358,0.803,0.9338,0.7264,0.894,1.0995,0.797,0.7428,0.8612,0.8259,0.8652,0.6085,0.7881,0.8786,0.8781,0.9383,0.6,0.8199,0.8199,1.1005,1.0607,1.1194,0.7846,0.8423,0.9826,0.795,0.6677,0.7383,0.9323,0.8264,0.7289,0.6303,0.7328,1.0219,0.8383,0.8692,0.8313,0.6896,0.8478,1.0806,0.9164,0.8333,0.8318,1.1532,0.7269,0.8622,1.192,0.9209,0.7274,1.0269,1.3244,0.8104,0.7861,0.6602,0.8239,0.8055,0.8358,0.6806,0.7144,0.6378,0.6393,0.7134,0.8612,1.0478,0.7478,0.8139,0.799,0.6493,0.6085,0.7378,1.0965,0.6935,0.8592,0.8095,0.7975,0.6945,1.0209,1.0035,0.7622,0.8259,0.6468,0.904],"hadamard":[1.3042,0.9401,0.9652,1.1463,0.7506,0.6461,0.8486,0.8096,0.7882,1.0804,0.9531,0.693,0.8723,1.3488,0.8244,1.8244,1.0265,1.1807,1.2197,1.3312,0.6015,0.9596,1.059,0.6972,0.8658,0.7924,0.934,0.7232,1.3024,0.8672,1.2522,0.9633,1.2327,1.4306,0.6595,0.9443,1.1064,0.699,0.8565,1.3906,0.7812,1.0265,0.7664,0.6521,0.7232,0.9782,1.6024,1.1157,0.6958,0.7441,0.7664,0.7998,1.1584,1.2671,1.2754,1.2346,1.4631,0.9772,0.83,0.9345,0.7501,0.883,0.9661,1.0729,1.2085,1.1268,0.7706,0.8862,1.1287,1.1528,1.8384,1.0859,0.6558,0.8007,0.7594,1.5504,1.1045,0.8523,0.8142,1.8783,1.0636,0.8737,0.7659,1.0386,0.941,0.8514,0.8569,0.7218,1.1231,1.0571,1.0144,0.7687,1.1983,0.8811,1.3312,0.8486,1.0079,1.373,1.359,0.7808,1.124,1.8393,1.307,0.6335,1.0636,2.3892,0.6215,1.1398,1.9638,0.6461,0.9169,1.1194,0.9633,0.8342,1.2327,1.1017,1.1593,0.863,1.4111,1.0906,0.9104,1.1231,1.0776,1.0618,0.7148,1.0441,1.568,0.8634,0.9178,0.8179,1.7408,0.8713,1.5132,1.1593,0.8936,1.4101,0.9159,1.7789,0.7078,1.0181,0.758,1.1667,1.0896,1.4538,0.7074,1.189,1.3367,1.3014,1.0181,1.2002,1.0757,0.9819,1.0562,0.9452,0.9642,1.1184,1.2132,1.6721,0.8523,1.0961,0.6229,1.2856,0.9401,1.0088,1.4612,1.9861,0.641,0.7998,1.1036,0.8765,1.1026,0.837,1.2206,0.9735,0.7566,1.2717,1.1844,1.503,1.1017,1.0451,0.811,0.9317,0.928,1.0664,1.1807,0.85,1.2931,1.516,1.1695,1.2262,1.3581,0.8876,0.6136,1.4575,1.1537,1.0441,1.359,1.3627,0.7678,1.1092,1.0135,0.902,1.3934,1.098,1.1612,1.1547,1.0386,1.1166,0.824,1.0135,1.2485,0.8021,1.0042,1.5829,0.9819,1.1677,1.5541,0.7905,1.0683,1.4501,1.8514,1.0896,1.0896,1.1797,0.9893,1.3228,1.1863,0.8453,0.8611,0.8509,0.7961,0.9215,1.0051,1.4176,0.7348,0.7743,0.765,0.9001,1.2113,0.7915,0.7483,0.9215,1.1779,1.2903,1.2671,0.5546,1.0293,1.1249,0.778,1.151,1.1825,0.6809,1.2922,0.8987,0.9624,1.0516,0.7942,1.4612,0.8319,1.124,0.9577,0.8709,1.843,0.667,0.8969,0.9317,0.8885,0.7989,1.2949,1.5402,1.4436,0.7998,0.849,0.948,1.7798,1.2373,0.8862,0.9986,1.346,1.4482,1.033,1.4222,0.908,1.2801,1.6609,0.8913,1.2569,1.2364,0.5838,0.6373,0.8634,1.1129,1.4111,0.8639,0.8834,0.9141,1.6712,1.5708,0.9568,0.8788,1.033,0.8867,0.9763,0.751,1.3711,0.6373,1.8449,1.2466,1.0841,0.9717,2.0938,1.0255,0.9698,1.0181,1.6089,1.1157,0.9229,0.824,0.8528,1.333,0.9447,1.3312,1.0608,0.8978,0.8226,0.935,0.7394,0.8932,0.9015,0.9438,0.9949,0.7459,1.1073,0.9828,1.0033,1.53,1.2253,0.7877,1.8077,1.059,1.2076,0.8458,1.0255,1.6349,1.2327,1.6693,1.3609,1.2383,1.2522,1.0413,1.0348,1.4166,1.4677,0.7863,0.8072,0.7306,1.3553,0.6753,1.1296,1.3144,0.823,0.8974,0.9029,1.1974,1.1026,1.1863,0.6187,1.3024,1.1797,0.699,1.5327,1.1305,1.0971,1.0692,0.9396,1.1844,0.8969,1.5337,1.3247,1.5838,1.2271,0.9261,1.412,0.941,1.503,0.6921,0.98,0.9614,0.7343,0.8551,1.0831,0.6716,0.9489,0.9717,1.451,0.7222,1.6647,1.2922,0.9661,1.0469,1.1556,0.7845,1.6842,0.7729,0.8072,1.1036,1.0181,1.4176,0.7822,1.5829,1.2225,1.3581,1.1723,0.9266,0.8574,0.7283,1.6981,0.8221,1.0488,0.5667,1.189,1.3024,0.981,0.7399,1.568,1.2234,1.0358,0.9624,1.0525,1.0423,0.8045,0.6735,1.1212,0.9118,1.163,1.0859,0.5676,1.4621,1.1751,1.2829,0.9921,0.915,0.7339,0.843,0.7803,1.098,0.713,0.9299,0.732,0.6442,0.895,0.6953,1.1482,0.7715,1.3005,0.5509,1.2959,1.0804,1.1249,1.0748,1.0395,0.9461,0.8908,0.8802,0.9698,0.7,0.7789,0.9419,1.019,1.3711,1.8161,1.5671,1.3442,0.9503,0.5783,0.9331,1.0711,1.1621,1.0153,1.1909,1.7343,1.4306,1.2708,1.072,1.2002,1.0163,1.1444,0.9275,1.3061,1.0878,1.0376,0.8007,0.7371,0.9303,0.7738,1.0218,1.3135,0.7404,0.8732,0.9466,1.019,0.6656,0.6976,1.2606,1.0896,0.628,0.8295,1.0878,0.8133,1.1175,1.1054,1.0581,1.4556,0.9735,1.4826,2.0492,0.9029,0.9745,1.4491,0.9057,1.5039,0.6554,1.1277,0.6674,0.7641,0.9587,0.7078,1.1017,1.2968,0.981,1.4194,0.8091,0.9828,1.5513,1.2104,0.7975,1.0534,0.8737,0.6187,0.849,0.9405,0.8751,1.19,1.6442,0.8597,1.438,0.8026,0.6582,0.5648,1.0005,1.3005,1.4882,0.6628,0.8059,1.1779,1.5402,0.7752,1.0005,0.6242,0.6335,1.307,0.8365,1.1928,1.0348,0.6944,0.8978,1.2011,1.0339,0.9048,0.9652,1.1314,0.9912,0.699,1.0878,0.7292,1.3915,0.7668,1.0664,1.164,0.9071,0.889,0.7455,1.033,1.0887,0.9661,1.072,1.1788,0.9327,0.798,1.1407,0.993,0.6391,1.0525,1.033,0.6633,0.7473,1.046,1.5132,0.9847,0.7027,0.9568,1.2931,1.0739,1.385,1.2717,0.6935,0.8681,0.7905,0.7715,0.7018,1.6795,0.7887,0.9745,0.6693,0.7868,1.2448,0.8277,0.8964,1.1863,1.1352,1.4491,1.1779,0.9289,0.8895,0.9159,1.373,1.1324,0.6052,1.0822,0.6489,1.3702,1.0878,1.399,0.9596,1.3627,1.0869,1.0543,0.7594,0.889,0.9401,0.7896,1.5142,0.9257,0.7246,1.1742,0.8374,0.9587,0.9559,1.1723,0.8412,1.0525,0.8834,0.9512,0.686,0.6651,0.9206,0.9652,0.7715,0.8444,1.0989,1.1565,0.8091,0.7195,0.8918,1.6247,1.006,1.1751,0.8203,0.8346,1.1092,1.8086,0.7199,0.8546,0.9958,1.0376,0.6791,0.9512,1.1881,0.9522,0.7274,0.8825,0.7901,0.9642,1.3832,1.3302,1.0813,0.9587,1.2503,1.4733,0.9596,0.8342,1.4333,1.3042,1.1937,1.2847,0.9531,1.0664,1.0943,1.019,0.7529,0.6442,0.8876,1.9563,1.1119,0.9791,1.2661,1.1296,1.8244,1.1602,0.8639,0.8788,0.8346,0.9698,1.2699,0.8216,1.385,0.7812,1.0432,0.8082,1.4668,0.6363,0.7608,1.0293,1.347,1.5588,1.3154,0.8648,1.2671,0.9661,0.7157,1.3293,0.928,0.9837,1.1983,0.7993,0.8486,1.1296,1.3349,1.2912,1.2429,1.0228,0.7274,0.7706,1.2801,1.2225,0.7608,0.7798,1.4408,1.1194,0.8825,1.804,0.9118,0.9652,0.9995,0.8885,1.3312,1.0339,1.1565,1.2661,0.9066,0.8091,1.3265,0.7427,1.3609,0.8913,0.7636,1.2856,0.7752,0.9438,1.0748,0.6493,0.9234,0.8765,0.85,0.9052,1.3748,1.3748,1.4575,1.1222,1.6126,0.7148,1.1398,1.6229,1.1398,0.8193,0.6544,1.1305,1.8495,0.8035,1.1064,0.784,0.8672,0.8314,0.8797,0.8857,1.6405,0.8156,1.3581,0.6475,0.7882,1.8904,1.2782,0.6832,1.0813,0.896,1.3265,2.1458,0.739,0.7431,0.9958,0.9819,0.9466,0.6679,1.8151,1.3488,1.0339,0.9614,0.8542,1.0571,0.6981,0.8137,1.0599,0.7371,0.9368,1.281,1.1333,1.2067,1.0339,1.0804,1.7455,0.7297,0.6647,1.0906,0.9772,1.1212,0.8156,0.83,0.811,1.1054,0.7538,0.8514,1.0116,0.9331,1.072,0.7157,1.0553,0.8221,1.2977,1.1723,1.0646,1.0125,0.9043,1.1965,1.1816,0.9378,0.8885,0.8007,1.464,1.124,1.3748,0.5783,1.1277,1.3572,0.7729,0.6145,0.9034,1.2169,1.4268,0.6804,0.9424,1.2652,0.6763,0.8291,1.2048,0.9155,1.6284,1.1556,0.9819,1.0934,1.1017,1.2411,1.203,1.2689,1.3432,0.5541,1.4417,0.7966,0.8983,1.163,0.7719,0.6828,1.3915,0.8221,0.8133,0.8857,0.9457,1.294,0.7701,0.9875,0.909,0.9819,0.7362,0.5569,0.6688,1.0831,1.347,0.7092,1.1983,1.1714,0.6085,1.2085,1.7928,1.2178,1.0283,0.9345,0.9828,1.1147,0.9289,0.5941,0.6758,1.412,0.8843,0.8751,0.8031]},"pareto":{"Llama-3.1-8B-Instruct":{"KVSharer":[[1.33,88.2],[4.99,87.9],[11.24,59.6]],"MiniCache":[[1.31,74.8],[4.78,73.1],[6.72,24.8],[11.96,20.6]],"XQuant":[[6.59,55.7],[15.11,2.5]],"CommonKV":[[3.95,94.8],[7.89,86.7],[15.78,53.6]],"xKV":[[4.0,98.2],[16.0,83.5]],"BellowsQ (ours)":[[3.64,98.9],[6.9,99.2],[10.4,98.6],[13.84,98.0],[17.65,98.4],[20.47,97.6]],"composed BellowsQ x BellowsE keep 1/2":[[27.68,97.5]],"xKV-hold":[[15.06,97.6]]},"Mistral-7B-Instruct-v0.3":{"KVSharer":[[1.33,91.1],[4.99,90.4],[11.24,74.2],[14.05,56.3]],"MiniCache":[[1.31,69.4],[4.78,69.1],[6.72,32.2],[11.99,28.3]],"XQuant":[[6.59,64.3],[15.11,2.8]],"CommonKV":[[3.95,96.5],[7.9,92.8],[15.8,52.4]],"xKV":[[4.0,99.4],[16.0,79.5]],"BellowsQ (ours)":[[3.64,99.6],[7.02,99.1],[10.46,97.8],[13.84,98.1],[17.65,97.8],[20.47,97.9]],"composed BellowsQ x BellowsE keep 1/2":[[27.68,97.9]],"xKV-hold":[[15.06,99.2]]},"Qwen2.5-7B-Instruct":{"KVSharer":[[1.33,49.7],[4.99,50.4],[10.93,27.1]],"MiniCache":[[1.31,31.4],[4.78,31.2],[6.72,22.2],[11.97,21.0]],"XQuant":[[6.59,36.0],[15.11,6.7]],"CommonKV":[[3.95,92.3],[7.89,64.1],[15.78,29.8]],"xKV":[[4.0,99.1],[8.0,89.8],[16.0,54.4]],"BellowsQ (ours)":[[3.53,98.8],[6.66,98.9],[9.92,98.4],[13.13,97.3],[16.52,97.0],[18.96,96.8]],"composed BellowsQ x BellowsE keep 1/2":[[26.26,99.2]],"xKV-hold":[[15.06,23.4]]}}}</script>
+<script>
+(function(){
+"use strict";
+const D = JSON.parse(document.getElementById("data").textContent);
+const NS = "http://www.w3.org/2000/svg";
+const css = getComputedStyle(document.documentElement);
+const C = k => css.getPropertyValue(k).trim();
+const reduce = matchMedia("(prefers-reduced-motion: reduce)").matches;
+function el(tag, attrs, parent){ const e=document.createElementNS(NS,tag); for(const k in attrs||{}) e.setAttribute(k,attrs[k]); if(parent) parent.appendChild(e); return e; }
+
+/* ---------------- copy + cite ---------------- */
+document.getElementById("bibtex2").textContent = document.getElementById("bibtex").textContent;
+document.querySelectorAll(".copy").forEach(b=>b.addEventListener("click",()=>{
+  const t=document.getElementById(b.dataset.copy).textContent;
+  navigator.clipboard.writeText(t).then(()=>{const o=b.textContent;b.textContent="Copied";setTimeout(()=>b.textContent=o,1400);});
+}));
+const dlg=document.getElementById("citeDlg");
+document.getElementById("citeBtn").addEventListener("click",()=>dlg.showModal());
+document.getElementById("citeClose").addEventListener("click",()=>dlg.close());
+dlg.addEventListener("click",e=>{ if(e.target===dlg) dlg.close(); });
+
+/* ---------------- reveal on scroll ---------------- */
+const io=new IntersectionObserver(es=>es.forEach(e=>{ if(e.isIntersecting){ e.target.classList.add("in"); io.unobserve(e.target);} }),{threshold:.12});
+document.querySelectorAll(".rv").forEach(x=>io.observe(x));
+
+/* ---------------- nav highlight ---------------- */
+const navLinks=[...document.querySelectorAll("nav .links a")];
+const secIO=new IntersectionObserver(es=>es.forEach(e=>{ if(e.isIntersecting){ navLinks.forEach(a=>a.classList.toggle("on",a.getAttribute("href")==="#"+e.target.id)); } }),{rootMargin:"-45% 0px -50% 0px"});
+["observations","method","results","flash","cite"].forEach(id=>secIO.observe(document.getElementById(id)));
+
+/* ================= hero: bellows animation ================= */
+(function(){
+  const svg=document.getElementById("bel");
+  const ACC=C("--accent"), STR=C("--stream"), CA=C("--cache"), CAS=C("--cache-soft"), INK=C("--ink"), INK2=C("--ink-2"), INK3=C("--ink-3"), LINE=C("--line-strong");
+  const N=4, T=20, cw=11, gap=2, x0=200, rowY=i=>34+i*62, rowH=34;
+  const latY=rowY(1.5);   // centre row
+  const defs=el("defs",{},svg);
+  const mk=el("marker",{id:"arr",viewBox:"0 0 10 10",refX:"8",refY:"5",markerWidth:"6",markerHeight:"6",orient:"auto-start-reverse"},defs);
+  el("path",{d:"M0,0 L10,5 L0,10 z",fill:ACC},mk);
+  const mk2=el("marker",{id:"arrg",viewBox:"0 0 10 10",refX:"8",refY:"5",markerWidth:"6",markerHeight:"6",orient:"auto-start-reverse"},defs);
+  el("path",{d:"M0,0 L10,5 L0,10 z",fill:"#9aa3ae"},mk2);
+
+  // layers
+  for(let i=0;i<N;i++){
+    const g=el("g",{},svg);
+    el("rect",{x:20,y:rowY(i),width:78,height:rowH,rx:9,fill:"#fff",stroke:LINE,"stroke-width":1.5},g);
+    const t=el("text",{x:59,y:rowY(i)+22,"text-anchor":"middle","font-size":14,fill:INK},g); t.textContent="layer "+(i+1);
+  }
+  // dense arrows (layer -> own cache)
+  const denseArrows=el("g",{class:"fade"},svg);
+  for(let i=0;i<N;i++) el("line",{x1:102,y1:rowY(i)+rowH/2,x2:x0-8,y2:rowY(i)+rowH/2,stroke:"#9aa3ae","stroke-width":1.6,"marker-end":"url(#arrg)"},denseArrows);
+  // stream bar + projection
+  const stream=el("g",{class:"fade",opacity:0},svg);
+  el("rect",{x:116,y:rowY(0),width:20,height:rowY(3)+rowH-rowY(0),rx:6,fill:C("--stream-soft"),stroke:STR,"stroke-width":1.5},stream);
+  const st=el("text",{x:126,y:latY+rowH/2,"text-anchor":"middle","font-size":11.5,fill:STR,"font-weight":600,transform:`rotate(-90 126 ${latY+rowH/2})`},stream); st.textContent="shared stream";
+  for(let i=0;i<N;i++) el("line",{x1:100,y1:rowY(i)+rowH/2,x2:114,y2:rowY(i)+rowH/2,stroke:STR,"stroke-width":1.6},stream);
+  el("path",{d:`M140 ${rowY(0)+8} L188 ${latY+4} L188 ${latY+rowH-4} L140 ${rowY(3)+rowH-8} Z`,fill:C("--accent-soft"),stroke:ACC,"stroke-width":1.4},stream);
+  const wd=el("text",{x:160,y:latY+rowH/2+5,"text-anchor":"middle","font-size":13,fill:ACC,"font-weight":600},stream); wd.textContent="W↓";
+
+  // caches (one per layer) -> fold into latent
+  const caches=[];
+  for(let i=0;i<N;i++){
+    const g=el("g",{class:"cache"},svg);
+    g.style.transformBox="fill-box"; g.style.transformOrigin="center";
+    for(let t=0;t<T;t++) el("rect",{x:x0+t*(cw+gap),y:rowY(i)+5,width:cw,height:rowH-10,rx:2.5,fill:CAS,stroke:CA,"stroke-width":1},g);
+    caches.push(g);
+  }
+  const cacheLbl=el("text",{class:"fade",x:x0+T*(cw+gap)/2,y:rowY(3)+rowH+22,"text-anchor":"middle","font-size":13,fill:INK2},svg);
+  cacheLbl.textContent="dense: one key–value cache per layer (one cell = one token)";
+
+  // latent
+  const latent=el("g",{class:"fade",opacity:0},svg);
+  const toks=[];
+  for(let t=0;t<T;t++){ toks.push(el("rect",{class:"tok",x:x0+t*(cw+gap),y:latY+3,width:cw,height:rowH-6,rx:2.5,fill:ACC},latent)); }
+  const evX=[]; [5,9,14].forEach(t=>{ const g=el("g",{class:"fade",opacity:0},latent); const xx=x0+t*(cw+gap);
+    el("line",{x1:xx-1,y1:latY,x2:xx+cw+1,y2:latY+rowH,stroke:"#c0392b","stroke-width":2},g);
+    el("line",{x1:xx+cw+1,y1:latY,x2:xx-1,y2:latY+rowH,stroke:"#c0392b","stroke-width":2},g); evX.push(g); });
+  const latLbl=el("text",{class:"fade",x:x0+T*(cw+gap)/2,y:latY-12,"text-anchor":"middle","font-size":13,fill:ACC,"font-weight":600,opacity:0},svg);
+  latLbl.textContent="one latent for the block";
+  const qLbl=el("text",{class:"fade",x:x0+T*(cw+gap)/2+20,y:latY+rowH+20,"text-anchor":"middle","font-size":12.5,fill:INK2,opacity:0},svg);
+  qLbl.textContent="INT4 · an evicted token is gone for all layers";
+
+  // read-heads and outputs
+  const xr=x0+T*(cw+gap)+28, hx=xr+70, ox=hx+74;
+  const heads=[], outs=[], rds=[];
+  const readG=el("g",{class:"fade",opacity:0},svg);
+  for(let i=0;i<N;i++){
+    const y=rowY(i)+rowH/2;
+    const p=el("path",{class:"rd",d:`M${xr-24} ${latY+rowH/2} C ${xr+20} ${latY+rowH/2}, ${hx-40} ${y}, ${hx-4} ${y}`,fill:"none",stroke:ACC,"stroke-width":1.8,"marker-end":"url(#arr)",opacity:.25},readG);
+    rds.push(p);
+    const h=el("g",{class:"head"},readG);
+    el("rect",{x:hx,y:rowY(i)+3,width:56,height:rowH-6,rx:7,fill:"#fff",stroke:ACC,"stroke-width":1.4},h);
+    const ht=el("text",{x:hx+28,y:rowY(i)+22,"text-anchor":"middle","font-size":12.5,fill:ACC,"font-weight":600},h); ht.textContent="W↑"+["₁","₂","₃","₄"][i];
+    heads.push(h);
+    const o=el("g",{class:"fade",opacity:0},readG);
+    el("line",{x1:hx+58,y1:y,x2:ox-4,y2:y,stroke:CA,"stroke-width":1.6},o);
+    el("rect",{x:ox,y:rowY(i)+4,width:92,height:rowH-8,rx:7,fill:CAS,stroke:CA,"stroke-width":1.3},o);
+    const ot=el("text",{x:ox+46,y:rowY(i)+22,"text-anchor":"middle","font-size":12.5,fill:INK},o); ot.textContent="K, V · layer "+(i+1);
+    outs.push(o);
+  }
+  const readLbl=el("text",{x:hx+28,y:rowY(3)+rowH+22,"text-anchor":"middle","font-size":12.5,fill:INK2},readG); readLbl.textContent="read-head per layer";
+
+  // memory meter
+  const mx=818, meter=el("g",{},svg);
+  const mt=el("text",{x:mx+20,y:rowY(0)-12,"text-anchor":"middle","font-size":12,fill:INK3},meter); mt.textContent="KV memory";
+  const mBlocks=[];
+  for(let i=0;i<4;i++) mBlocks.push(el("rect",{class:"tok",x:mx+4,y:rowY(i),width:32,height:rowH,rx:6,fill:CAS,stroke:CA,"stroke-width":1.2},meter));
+  const mv=el("text",{x:mx+20,y:rowY(3)+rowH+22,"text-anchor":"middle","font-size":13,fill:INK,"font-weight":600},meter); mv.textContent="4 caches";
+
+  const stages=[
+    {cap:"<b>Dense.</b> Every layer stores its own key–value cache and re-reads it at every decoding step."},
+    {cap:"<b>Fold.</b> The block's hidden states are nearly the same stream; one projection folds them into one latent per token."},
+    {cap:"<b>Store coarsely.</b> The latent quantizes cleanly (BellowsKV-Quant), and one verdict evicts a token for the whole block (BellowsKV-Evict)."},
+    {cap:"<b>Expand on demand.</b> When a layer attends, its own read-head unfolds its keys and values from the shared latent."}
+  ];
+  const dots=document.getElementById("belDots"), cap=document.getElementById("belCap"), play=document.getElementById("belPlay");
+  stages.forEach((s,i)=>{ const b=document.createElement("button"); b.textContent=i+1; b.setAttribute("aria-label","Step "+(i+1)); b.onclick=()=>{ stop(); go(i); }; dots.appendChild(b); });
+  let cur=-1, timer=null, readTimer=null, playing=!reduce;
+  function setOp(e,v){ e.setAttribute("opacity",v); }
+  function go(s){
+    cur=s; [...dots.children].forEach((b,i)=>b.classList.toggle("on",i===s)); cap.innerHTML=stages[s].cap;
+    clearInterval(readTimer); readTimer=null;
+    const folded=s>=1;
+    caches.forEach((g,i)=>{ const dy=latY-rowY(i); g.style.transform=folded?`translateY(${dy}px) scaleY(.4)`:"none"; g.style.opacity=folded?0:1; });
+    setOp(denseArrows,folded?0:1); setOp(cacheLbl,folded?0:1);
+    setOp(stream,folded?1:0); setOp(latent,folded?1:0); setOp(latLbl,folded?1:0);
+    const coarse=s>=2;
+    toks.forEach((r,t)=>{ r.setAttribute("fill", coarse ? (t%3===0?C("--accent-2"):t%3===1?ACC:C("--accent-mid")) : ACC); });
+    evX.forEach(g=>setOp(g,coarse?1:0)); [5,9,14].forEach(t=>toks[t].setAttribute("opacity",coarse?.28:1));
+    setOp(qLbl,coarse?1:0);
+    setOp(readG,folded?1:0);
+    outs.forEach(o=>setOp(o,0)); rds.forEach(p=>p.setAttribute("opacity",.25));
+    heads.forEach(h=>h.querySelector("rect").setAttribute("fill","#fff"));
+    // meter
+    mBlocks.forEach((b,i)=>{ const hh=(coarse&&i===0)?Math.round(rowH*.35):rowH; b.setAttribute("height",hh); b.setAttribute("y",rowY(i)+(rowH-hh)); b.setAttribute("opacity", folded ? (i===0?1:.12) : 1); b.setAttribute("fill", folded&&i===0?C("--accent-soft"):CAS); b.setAttribute("stroke", folded&&i===0?ACC:CA); });
+    mv.textContent = !folded ? "4 caches" : (coarse ? "1 latent, INT4" : "1 latent");
+    if(s===3){
+      let k=0; const step=()=>{ outs.forEach(o=>setOp(o,0)); rds.forEach(p=>p.setAttribute("opacity",.25)); heads.forEach(h=>h.querySelector("rect").setAttribute("fill","#fff"));
+        setOp(outs[k],1); rds[k].setAttribute("opacity",1); heads[k].querySelector("rect").setAttribute("fill",C("--accent-soft")); k=(k+1)%N; };
+      step(); if(!reduce) readTimer=setInterval(step,850);
+    }
+  }
+  function start(){ playing=true; play.innerHTML="❚❚ Pause"; play.setAttribute("aria-label","Pause animation"); clearInterval(timer); timer=setInterval(()=>go((cur+1)%stages.length), 3600); }
+  function stop(){ playing=false; play.innerHTML="▶ Play"; play.setAttribute("aria-label","Play animation"); clearInterval(timer); timer=null; }
+  play.onclick=()=> playing?stop():start();
+  go(reduce?3:0); if(playing) start(); else stop();
+  // pause when out of view
+  new IntersectionObserver(es=>es.forEach(e=>{ if(!e.isIntersecting && timer){ clearInterval(timer); timer=null; } else if(e.isIntersecting && playing && !timer){ start(); } })).observe(svg);
+})();
+
+/* ================= chart helpers ================= */
+function nice(v){ return Math.abs(v-Math.round(v))<1e-9 ? String(Math.round(v)) : String(+v.toFixed(2)); }
+function lineChart(host, o){
+  // o: {x:[a,b], y:[a,b], xt:[], yt:[], xl, yl, series:[{name,pts:[[x,y]],color,w,dash,mk,lbl,hidden}], mode:'points'|'cross', h, xf, yf, crossLabel}
+  host.innerHTML="";
+  const W=Math.max(320,host.clientWidth), H=o.h||300, m={l:52,r:o.r||118,t:14,b:44};
+  const svg=el("svg",{viewBox:`0 0 ${W} ${H}`,width:W,height:H,role:"img","aria-label":o.aria||""},null); host.appendChild(svg);
+  const tip=document.createElement("div"); tip.className="tip"; host.appendChild(tip);
+  const X=v=>m.l+(v-o.x[0])/(o.x[1]-o.x[0])*(W-m.l-m.r), Y=v=>H-m.b-(v-o.y[0])/(o.y[1]-o.y[0])*(H-m.t-m.b);
+  const g=el("g",{},svg);
+  o.yt.forEach(v=>{ el("line",{x1:m.l,x2:W-m.r,y1:Y(v),y2:Y(v),stroke:v===0?"#b9c0ca":"#eceff3","stroke-width":1},g);
+    const t=el("text",{x:m.l-8,y:Y(v)+4,"text-anchor":"end","font-size":12,fill:"#7c8592"},g); t.textContent=(o.yf||nice)(v); });
+  o.xt.forEach(v=>{ const t=el("text",{x:X(v),y:H-m.b+18,"text-anchor":"middle","font-size":12,fill:"#7c8592"},g); t.textContent=(o.xf||nice)(v); });
+  el("line",{x1:m.l,x2:W-m.r,y1:H-m.b,y2:H-m.b,stroke:"#b9c0ca"},g);
+  const xl=el("text",{x:(m.l+W-m.r)/2,y:H-6,"text-anchor":"middle","font-size":12.5,fill:"#4f5764"},g); xl.textContent=o.xl;
+  const yl=el("text",{x:14,y:(m.t+H-m.b)/2,"text-anchor":"middle","font-size":12.5,fill:"#4f5764",transform:`rotate(-90 14 ${(m.t+H-m.b)/2})`},g); yl.textContent=o.yl;
+  (o.bands||[]).forEach(b=>{ el("rect",{x:X(b[0]),y:m.t,width:X(b[1])-X(b[0]),height:H-m.t-m.b,fill:"#f1f4f8"},g).parentNode.insertBefore(g.lastChild,g.firstChild); });
+  const vis=o.series.filter(s=>!s.hidden);
+  const lines=[], labels=[];
+  vis.forEach(s=>{
+    const sg=el("g",{"data-name":s.name},svg);
+    if(s.pts.length>1){
+      const d=s.pts.map((p,i)=>(i?"L":"M")+X(p[0]).toFixed(1)+" "+Y(p[1]).toFixed(1)).join(" ");
+      const path=el("path",{d,fill:"none",stroke:s.color,"stroke-width":s.w||2,"stroke-dasharray":s.dash||"","stroke-linejoin":"round","stroke-linecap":"round"},sg);
+      if(o.draw && !reduce){ const L=path.getTotalLength(); path.style.strokeDasharray=s.dash?"":L; path.style.strokeDashoffset=s.dash?0:L; path.getBoundingClientRect(); path.style.transition="stroke-dashoffset 1.1s ease"; requestAnimationFrame(()=>path.style.strokeDashoffset=0); }
+    }
+    if(s.mk){ s.pts.forEach(p=>{
+      const cx=X(p[0]), cy=Y(p[1]);
+      if(s.mk==="star"){ const r=9, pts=[]; for(let k=0;k<10;k++){ const a=-Math.PI/2+k*Math.PI/5, rr=k%2?r*.45:r; pts.push((cx+rr*Math.cos(a)).toFixed(1)+","+(cy+rr*Math.sin(a)).toFixed(1)); }
+        el("polygon",{points:pts.join(" "),fill:s.color,stroke:"#fff","stroke-width":2},sg); }
+      else if(s.mk==="sq") el("rect",{x:cx-4.5,y:cy-4.5,width:9,height:9,rx:1.5,fill:"#fff",stroke:s.color,"stroke-width":2},sg);
+      else if(s.mk==="tri") el("path",{d:`M${cx} ${cy-5.5} L${cx+5.5} ${cy+4.5} L${cx-5.5} ${cy+4.5} Z`,fill:"#fff",stroke:s.color,"stroke-width":2,"stroke-linejoin":"round"},sg);
+      else el("circle",{cx,cy,r:s.mk==="big"?5.5:4.5,fill:s.mk==="hollow"?"#fff":s.color,stroke:s.mk==="hollow"?s.color:"#fff","stroke-width":2},sg);
+    }); }
+    lines.push({s,sg});
+    if(s.lbl!==false){ const last=s.pts[s.pts.length-1]; labels.push({s,x:X(last[0])+10,y:Y(last[1])}); }
+  });
+  // end labels with collision avoidance
+  labels.sort((a,b)=>a.y-b.y); for(let i=1;i<labels.length;i++) if(labels[i].y-labels[i-1].y<15) labels[i].y=labels[i-1].y+15;
+  labels.forEach(L=>{ const t=el("text",{x:L.x,y:L.y+4,"font-size":12.5,fill:L.s.strong?"#1b1f26":"#4f5764","font-weight":L.s.strong?600:400},svg); t.textContent=L.s.label||L.s.name; });
+  // hover
+  const show=(html,px,py)=>{ tip.innerHTML=html; tip.style.opacity=1; const tw=tip.offsetWidth; let lx=px+14; if(lx+tw>W) lx=px-tw-14; tip.style.left=lx+"px"; tip.style.top=Math.max(0,py-20)+"px"; };
+  const hide=()=>{ tip.style.opacity=0; lines.forEach(l=>l.sg.style.opacity=1); if(cross) cross.setAttribute("opacity",0); };
+  let cross=null;
+  if(o.mode==="cross"){
+    cross=el("g",{opacity:0,"pointer-events":"none"},svg); const cl=el("line",{y1:m.t,y2:H-m.b,stroke:"#9aa3ae","stroke-dasharray":"3 3"},cross);
+    const dots=vis.map(s=>el("circle",{r:4.5,fill:s.color,stroke:"#fff","stroke-width":2},cross));
+    const hit=el("rect",{x:m.l,y:m.t,width:W-m.l-m.r,height:H-m.t-m.b,fill:"transparent"},svg);
+    hit.addEventListener("pointermove",e=>{ const r=svg.getBoundingClientRect(); const px=(e.clientX-r.left)*W/r.width;
+      const xv=Math.round(o.x[0]+(px-m.l)/(W-m.l-m.r)*(o.x[1]-o.x[0]));
+      cross.setAttribute("opacity",1); cl.setAttribute("x1",X(xv)); cl.setAttribute("x2",X(xv));
+      let rows=""; vis.forEach((s,i)=>{ const p=s.pts.find(q=>q[0]===xv); if(p){ dots[i].setAttribute("cx",X(p[0])); dots[i].setAttribute("cy",Y(p[1])); dots[i].setAttribute("opacity",1);
+        rows+=`<div><span class="sw" style="background:${s.color}"></span>${s.label||s.name}: <b>${p[1].toFixed(2)}</b></div>`; } else dots[i].setAttribute("opacity",0); });
+      show(`<div class="t">${o.crossLabel?o.crossLabel(xv):xv}</div>${rows}`, X(xv), (e.clientY-r.top)*H/r.height);
+    });
+    hit.addEventListener("pointerleave",hide);
+  } else {
+    lines.forEach(({s,sg})=>s.pts.forEach(p=>{
+      const hit=el("circle",{cx:X(p[0]),cy:Y(p[1]),r:13,fill:"transparent",style:"cursor:pointer"},svg);
+      hit.addEventListener("pointerenter",()=>{ lines.forEach(l=>l.sg.style.opacity=l.sg===sg?1:.22);
+        show(`<div class="t"><span class="sw" style="background:${s.color}"></span>${s.label||s.name}</div>${p[0].toFixed(2)}× compression · <b>${p[1].toFixed(1)}%</b> retention`, X(p[0]), Y(p[1])); });
+      hit.addEventListener("pointerleave",hide);
+    }));
+  }
+  return {X,Y,svg};
+}
+function legend(host, items){ host.innerHTML=items.map(i=>`<span><i style="border-top-color:${i.color};${i.dash?"border-top-style:dashed;":""}${i.w?"border-top-width:"+i.w+"px":""}"></i>${i.name}</span>`).join(""); }
+function redrawOnResize(fn){ let w=0; new ResizeObserver(es=>{ const nw=Math.round(es[0].contentRect.width); if(nw!==w){ w=nw; fn(); } }).observe(document.querySelector("main")||document.body); }
+
+/* ================= observation 1: similarity ================= */
+(function(){
+  const host=document.getElementById("simChart"), seg=document.getElementById("simSeg");
+  const idx=a=>a.map((v,i)=>[i,v]);
+  const all=[
+    {name:"Hidden states, Llama-3.1-8B",label:"hidden · Llama",pts:idx(D.sim.llama.hidden),color:C("--accent"),w:2.5,grp:"hidden",strong:true},
+    {name:"Hidden states, Qwen2.5-7B",label:"hidden · Qwen",pts:idx(D.sim.qwen.hidden),color:C("--accent-mid"),w:2.2,dash:"6 4",grp:"hidden"},
+    {name:"Keys, Llama-3.1-8B",label:"keys",pts:idx(D.sim.llama.K),color:C("--cache"),w:2,grp:"kv"},
+    {name:"Values, Llama-3.1-8B",label:"values",pts:idx(D.sim.llama.V),color:"#d9937f",w:2,dash:"2 3",grp:"kv"}
+  ];
+  let mode="all";
+  legend(document.getElementById("simLegend"), all);
+  const draw=()=>lineChart(host,{x:[0,30],y:[-0.1,1],xt:[0,5,10,15,20,25,30],yt:[0,.25,.5,.75,1],xl:"adjacent layer pair (ℓ, ℓ+1)",yl:"cosine similarity",
+    series:all.map(s=>Object.assign({},s,{hidden:mode!=="all"&&s.grp!==mode})),mode:"cross",h:300,r:96,draw:true,crossLabel:x=>`layers ${x} → ${x+1}`,aria:"Adjacent-layer similarity: hidden states high, keys and values near zero"});
+  seg.addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b) return; mode=b.dataset.k; [...seg.children].forEach(c=>c.classList.toggle("on",c===b)); draw(); });
+  redrawOnResize(draw);
+})();
+
+/* ================= property: amplitude (channel profile morph) ================= */
+(function(){
+  const host=document.getElementById("chanChart"), seg=document.getElementById("chanSeg");
+  const info={raw:{err:"0.156",col:C("--cache")},bellows:{err:"≈0.10",col:C("--accent")},hadamard:{err:"≈0.10",col:"#6b7380"}};
+  let cur="raw", vals=D.chan.raw.slice(), anim=null, path=null, X, Y;
+  const n=vals.length;
+  function draw(){
+    const r=lineChart(host,{x:[100,100+n-1],y:[0,6],xt:[100,300,500,700,900],yt:[0,1,2,3,4,5,6],xl:"channel",yl:"range / median",series:[],mode:"none",h:260,r:20,aria:"Per-channel range profile"});
+    X=r.X; Y=r.Y; path=el("path",{fill:"none","stroke-width":1.2,"stroke-linejoin":"round"},r.svg); el("line",{x1:X(100),x2:X(100+n-1),y1:Y(1),y2:Y(1),stroke:"#9aa3ae","stroke-dasharray":"3 3"},r.svg);
+    const t=el("text",{x:X(100+n-1),y:Y(1)-6,"text-anchor":"end","font-size":11.5,fill:"#7c8592"},r.svg); t.textContent="median";
+    render();
+  }
+  function render(){ let d=""; for(let i=0;i<n;i++) d+=(i?"L":"M")+X(100+i).toFixed(1)+" "+Y(Math.min(vals[i],6)).toFixed(1); path.setAttribute("d",d); path.setAttribute("stroke",info[cur].col); }
+  function to(k){
+    const from=vals.slice(), tgt=D.chan[k]; cur=k; cancelAnimationFrame(anim);
+    document.getElementById("chanErr").textContent=info[k].err;
+    document.getElementById("chanPeak").textContent=Math.max(...tgt).toFixed(1)+"×";
+    if(reduce){ vals=tgt.slice(); render(); return; }
+    const t0=performance.now(), dur=700;
+    const f=now=>{ const u=Math.max(0,Math.min(1,(now-t0)/dur)), e=u<.5?2*u*u:1-Math.pow(-2*u+2,2)/2; for(let i=0;i<n;i++) vals[i]=from[i]+(tgt[i]-from[i])*e; render(); if(u<1) anim=requestAnimationFrame(f); };
+    anim=requestAnimationFrame(f);
+  }
+  seg.addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b) return; [...seg.children].forEach(c=>c.classList.toggle("on",c===b)); to(b.dataset.k); });
+  document.getElementById("chanPeak").textContent=Math.max(...D.chan.raw).toFixed(1)+"×";
+  redrawOnResize(draw);
+  // auto-demo once when first visible
+  let demoed=false; new IntersectionObserver(es=>es.forEach(e=>{ if(e.isIntersecting&&!demoed&&!reduce){ demoed=true; setTimeout(()=>{ if(cur==="raw"){ seg.children[1].click(); } },1600); } }),{threshold:.6}).observe(host);
+})();
+
+/* ================= property: judgment ================= */
+let drawRho=null;
+(function(){
+  const host=document.getElementById("rhoChart"); const idx=a=>a.map((v,i)=>[i,v]);
+  const S=[{name:"Llama-3.1-8B",pts:idx(D.rho.llama),color:C("--accent"),w:2.5,strong:true},{name:"Qwen2.5-7B",pts:idx(D.rho.qwen),color:C("--accent-mid"),w:2.2,dash:"6 4"}];
+  legend(document.getElementById("rhoLegend"),S);
+  drawRho=()=>lineChart(host,{x:[0,30],y:[0,1],xt:[0,5,10,15,20,25,30],yt:[0,.25,.5,.75,1],xl:"adjacent layer pair (ℓ, ℓ+1)",yl:"Spearman ρ of token importance",series:S,mode:"cross",h:280,r:96,draw:true,crossLabel:x=>`layers ${x} → ${x+1}`});
+})();
+
+/* ================= property: dimension (rank vs quantization bars) ================= */
+let drawRank=null;
+(function(){
+  const host=document.getElementById("rankChart"), seg=document.getElementById("rankSeg");
+  const R={"Llama-3.1-8B-Instruct":[["xKV, full rank, fp16","4.0×",98.2,"base"],["xKV, ¼ rank, fp16","16.0×",83.5,"cut"],["BellowsKV-Quant, full rank, INT4","13.8×",98.0,"ours"]],
+           "Mistral-7B-Instruct-v0.3":[["xKV, full rank, fp16","4.0×",99.4,"base"],["xKV, ¼ rank, fp16","16.0×",79.5,"cut"],["BellowsKV-Quant, full rank, INT4","13.8×",98.1,"ours"]],
+           "Qwen2.5-7B-Instruct":[["xKV, full rank, fp16","4.0×",99.1,"base"],["xKV, ½ rank, fp16","8.0×",89.8,"cut"],["xKV, ¼ rank, fp16","16.0×",54.4,"cut"],["BellowsKV-Quant, full rank, INT4","13.1×",97.3,"ours"]]};
+  let model="Llama-3.1-8B-Instruct";
+  drawRank=()=>{
+    host.innerHTML=""; const rows=R[model]; const W=Math.max(320,host.clientWidth), rh=46, H=rows.length*rh+30, lw=Math.min(250,W*.42), m={l:lw,r:110};
+    const svg=el("svg",{viewBox:`0 0 ${W} ${H}`,width:W,height:H,role:"img","aria-label":"Retention when cutting rank versus quantizing a full-rank latent"},null); host.appendChild(svg);
+    const X=v=>m.l+v/100*(W-m.l-m.r);
+    [0,25,50,75,100].forEach(v=>{ el("line",{x1:X(v),x2:X(v),y1:0,y2:H-24,stroke:"#eceff3"},svg); const t=el("text",{x:X(v),y:H-6,"text-anchor":"middle","font-size":12,fill:"#7c8592"},svg); t.textContent=v+"%"; });
+    rows.forEach((r,i)=>{
+      const y=i*rh+8, col=r[3]==="ours"?C("--accent"):r[3]==="cut"?C("--cache"):"#8b929c";
+      const t=el("text",{x:m.l-12,y:y+14,"text-anchor":"end","font-size":13.5,fill:"#1b1f26","font-weight":r[3]==="ours"?600:400},svg); t.textContent=r[0];
+      const t2=el("text",{x:m.l-12,y:y+30,"text-anchor":"end","font-size":12,fill:"#7c8592"},svg); t2.textContent=r[1]+" compression";
+      el("rect",{x:X(0),y:y+6,width:X(100)-X(0),height:18,rx:4,fill:"#f1f4f8"},svg);
+      el("rect",{class:"grow",x:X(0),y:y+6,width:X(r[2])-X(0),height:18,rx:4,fill:col},svg);
+      const v=el("text",{x:X(r[2])+8,y:y+20,"font-size":13.5,fill:"#1b1f26","font-weight":600},svg); v.textContent=r[2].toFixed(1)+"%";
+    });
+  };
+  seg.addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b) return; model=b.dataset.k; [...seg.children].forEach(c=>c.classList.toggle("on",c===b)); drawRank(); });
+})();
+
+/* property tabs */
+(function(){
+  const btns=[...document.querySelectorAll(".prop")];
+  const map={amp:null,judg:()=>drawRho(),dim:()=>drawRank()};
+  btns.forEach(b=>b.addEventListener("click",()=>{ btns.forEach(x=>{x.classList.toggle("on",x===b); x.setAttribute("aria-selected",x===b);});
+    document.querySelectorAll(".prop-panel").forEach(p=>p.classList.toggle("on",p.id==="p-"+b.dataset.p)); if(map[b.dataset.p]) map[b.dataset.p](); }));
+  redrawOnResize(()=>{ const on=document.querySelector(".prop.on").dataset.p; if(map[on]) map[on](); });
+})();
+
+/* ================= results: Pareto ================= */
+(function(){
+  const host=document.getElementById("parChart"), seg=document.getElementById("parSeg");
+  const style={
+    "BellowsQ (ours)":{label:"BellowsKV-Quant",color:C("--accent"),w:3,mk:"big",strong:true},
+    "composed BellowsQ x BellowsE keep 1/2":{label:"Quant × Evict",color:C("--accent"),mk:"star",strong:true},
+    "xKV":{label:"xKV",color:"#5f6772",w:2,mk:"dot"},
+    "CommonKV":{label:"CommonKV",color:"#7e8691",w:2,mk:"sq",dash:"6 3"},
+    "KVSharer":{label:"KVSharer",color:"#98a0aa",w:2,mk:"tri"},
+    "MiniCache":{label:"MiniCache",color:"#adb4bd",w:2,mk:"hollow",dash:"2 3"},
+    "XQuant":{label:"XQuant",color:"#c3c9d0",w:2,mk:"sq",dash:"2 3"}
+  };
+  const order=["BellowsQ (ours)","composed BellowsQ x BellowsE keep 1/2","xKV","CommonKV","KVSharer","MiniCache","XQuant"];
+  let model="Llama-3.1-8B-Instruct";
+  legend(document.getElementById("parLegend"), order.filter(k=>k.indexOf("composed")<0).map(k=>({name:style[k].label,color:style[k].color,dash:style[k].dash,w:style[k].w})).concat([{name:"★ Quant × Evict (keep ½)",color:"transparent"}]));
+  const draw=()=>{ const P=D.pareto[model];
+    lineChart(host,{x:[0,30],y:[0,100],xt:[0,4,8,12,16,20,24,28],yt:[0,20,40,60,80,100],xl:"KV-cache compression (×)",yl:"LongBench retention (% of dense)",xf:v=>v+"×",
+      series:order.filter(k=>P[k]).map(k=>Object.assign({name:k,pts:P[k]},style[k])),mode:"points",h:400,r:120,draw:true,aria:"Retention versus compression, "+model});
+  };
+  seg.addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b) return; model=b.dataset.k; [...seg.children].forEach(c=>c.classList.toggle("on",c===b)); draw(); });
+  redrawOnResize(draw);
+})();
+
+/* ================= flash: memory, requests, speed ================= */
+(function(){
+  const panel=document.getElementById("memPanel"), grid=document.getElementById("reqs");
+  const TOTAL=442, cols=34; grid.style.gridTemplateColumns=`repeat(${cols},1fr)`;
+  const cells=[]; for(let i=0;i<TOTAL;i++){ const c=document.createElement("i"); grid.appendChild(c); cells.push(c); }
+  function run(){
+    panel.querySelectorAll(".fill").forEach(f=>f.style.width=f.dataset.w+"%");
+    if(reduce){ cells.forEach((c,i)=>c.className=i<58?"d":"f"); return; }
+    let i=0; const step=()=>{ for(let k=0;k<14&&i<TOTAL;k++,i++) cells[i].className=i<58?"d":"f"; if(i<TOTAL) setTimeout(step,28); }; setTimeout(step,500);
+  }
+  let done=false; new IntersectionObserver(es=>es.forEach(e=>{ if(e.isIntersecting&&!done){ done=true; run(); } }),{threshold:.35}).observe(panel);
+
+  const host=document.getElementById("spdChart");
+  const rows=[["Llama-3.1-8B","32K",4.6],["Llama-3.1-8B","128K",5.2],["Qwen3.5-9B · vLLM","32K",4.3],["Qwen3.5-9B · vLLM","128K",6.2]];
+  let shown=reduce;
+  const draw=()=>{
+    host.innerHTML=""; const W=Math.max(300,host.clientWidth), rh=44, H=rows.length*rh+44, m={l:150,r:56};
+    const svg=el("svg",{viewBox:`0 0 ${W} ${H}`,width:W,height:H,role:"img","aria-label":"Decode throughput relative to dense"},null); host.appendChild(svg);
+    const tip=document.createElement("div"); tip.className="tip"; host.appendChild(tip);
+    const X=v=>m.l+v/7*(W-m.l-m.r);
+    [0,1,2,3,4,5,6,7].forEach(v=>{ el("line",{x1:X(v),x2:X(v),y1:4,y2:H-28,stroke:v===1?"#9aa3ae":"#eceff3","stroke-dasharray":v===1?"3 3":""},svg); const t=el("text",{x:X(v),y:H-10,"text-anchor":"middle","font-size":12,fill:"#7c8592"},svg); t.textContent=v+"×"; });
+    const dl=el("text",{x:X(1)+4,y:14,"font-size":11.5,fill:"#7c8592"},svg); dl.textContent="dense";
+    rows.forEach((r,i)=>{ const y=i*rh+22;
+      const t=el("text",{x:m.l-12,y:y+8,"text-anchor":"end","font-size":13.5,fill:"#1b1f26"},svg); t.textContent=r[0];
+      const t2=el("text",{x:m.l-12,y:y+24,"text-anchor":"end","font-size":12,fill:"#7c8592"},svg); t2.textContent=r[1]+" context";
+      el("rect",{class:shown?"":"bar",x:X(0),y:y,width:X(r[2])-X(0),height:20,rx:4,fill:C("--accent")},svg);
+      const v=el("text",{x:X(r[2])+8,y:y+15,"font-size":14,fill:"#1b1f26","font-weight":600},svg); v.textContent=r[2].toFixed(1)+"×";
+      const hit=el("rect",{x:0,y:y-6,width:W,height:rh-4,fill:"transparent"},svg);
+      hit.addEventListener("pointerenter",()=>{ tip.innerHTML=`<div class="t">${r[0]}, ${r[1]}</div><b>${r[2]}×</b> dense decode throughput`; tip.style.opacity=1; tip.style.left=Math.min(W-200,X(r[2])+40)+"px"; tip.style.top=y-8+"px"; });
+      hit.addEventListener("pointerleave",()=>tip.style.opacity=0);
+    });
+    if(!shown){ new IntersectionObserver((es,ob)=>es.forEach(e=>{ if(e.isIntersecting){ shown=true; ob.disconnect(); host.querySelectorAll("rect.bar").forEach(b=>b.setAttribute("class","grow")); } }),{threshold:.4}).observe(host); }
+  };
+  redrawOnResize(draw);
+})();
+
+})();
+</script>
+</body>
+</html>
